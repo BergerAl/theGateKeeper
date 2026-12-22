@@ -35,6 +35,23 @@ echo "KEYCLOAK_VERSION=<that version>" > .env
 
 Raise the version deliberately afterwards and read the Keycloak upgrade notes first.
 
+### Restore Keycloak from a dump
+
+A fresh Keycloak database starts empty. To seed it from `./backups/keycloak_dump_utf8.sql` (a `pg_dump` of the
+`keycloak` database), add `docker-compose.restore.yml`. Postgres only runs the dump when the volume is empty,
+so remove the volume first. This deletes the current Keycloak data.
+
+```bash
+docker compose down -v
+# locally (the override is no longer applied automatically once -f is given)
+docker compose -f docker-compose.yml -f docker-compose.override.yml -f docker-compose.restore.yml up -d keycloak keycloak-db
+# on the Raspberry Pi
+docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.restore.yml up -d
+```
+
+Afterwards start without `docker-compose.restore.yml` as usual. `KEYCLOAK_VERSION` must be at least the version
+the dump was taken from.
+
 The backend container listens on port 8080 inside the container (it runs as a non-root user);
 the host port stays 8891, so a reverse proxy in front of it needs no change.
 

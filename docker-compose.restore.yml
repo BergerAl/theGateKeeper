@@ -1,0 +1,8 @@
+# Seeds the Keycloak database from ./backups/keycloak_dump_utf8.sql.
+# Postgres only runs it when the volume keycloak-db-data is empty (first start or after "down -v");
+# on an existing database the file is ignored. The dump must exist, otherwise Docker mounts an empty folder
+# in its place and Postgres fails on the first start. See README "Restore Keycloak from a dump".
+services:
+  keycloak-db:
+    volumes:
+      - ./backups/keycloak_dump_utf8.sql:/docker-entrypoint-initdb.d/keycloak_dump_utf8.sql:ro
