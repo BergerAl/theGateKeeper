@@ -16,9 +16,12 @@ import CircularProgress from '@mui/material/CircularProgress';
 import DownloadIcon from '@mui/icons-material/Download';
 import Snackbar from '@mui/material/Snackbar';
 import Alert from '@mui/material/Alert';
-import { useAppDispatch, useAppSelector } from '@/store/hooks';
-import { NavigationTab, setUserNavigation } from '@/store/features/userSlice';
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+import { useAppSelector } from '@/store/hooks';
 import { domainUrlPrefix } from '@/store/backEndCalls';
+import { useAbilities } from '../common/abilities';
+import { appRoutes, isTabEnabled, normalizePath } from '../common/routes';
 import { Tooltip } from '@mui/material';
 import ClickAwayListener from '@mui/material/ClickAwayListener';
 import { translateUsersOnline } from '../common/common';
@@ -26,7 +29,8 @@ import { useAuth } from 'react-oidc-context';
 import { usePushNotifications } from '../common/usePushNotifications';
 
 function ResponsiveAppBar() {
-    const dispatch = useAppDispatch()
+    const pathname = usePathname();
+    const { isAdmin } = useAbilities();
     const [anchorElNav, setAnchorElNav] = React.useState<null | HTMLElement>(null);
     const usersOnline = useAppSelector(state => state.viewStateSlice.appInfo.usersOnline)
     const [anchorEl, setAnchorEl] = React.useState<null | HTMLElement>(null);
@@ -75,9 +79,10 @@ function ResponsiveAppBar() {
 
     const enabledTabs = useAppSelector(state => state.viewStateSlice.appConfiguration.enabledTabs);
 
-    const navigationOptions = Object.values(NavigationTab).filter(value => {
-        return enabledTabs.includes(value);
-    });
+    // Member pages stay visible when logged out (they ask for a login); the admin page only shows for admins.
+    const navigationOptions = appRoutes.filter(route =>
+        isTabEnabled(route.tab, enabledTabs) && (route.requires !== 'admin' || isAdmin));
+    const isActive = (path: string) => normalizePath(pathname) === path;
     return (
         <>
         <AppBar position="static">
@@ -129,13 +134,15 @@ function ResponsiveAppBar() {
                             onClose={handleCloseNavMenu}
                             sx={{ display: { xs: 'block', md: 'none' } }}
                         >
-                            {navigationOptions.map((option) => (
-                                <MenuItem key={option} onPointerDown={() => {
-                                    dispatch(setUserNavigation(option as any as NavigationTab))
-                                    setAnchorElNav(null);
-                                }
-                                }>
-                                    <Typography sx={{ textAlign: 'center' }}>{option}</Typography>
+                            {navigationOptions.map((route) => (
+                                <MenuItem
+                                    key={route.path}
+                                    component={Link}
+                                    href={route.path}
+                                    selected={isActive(route.path)}
+                                    onClick={handleCloseNavMenu}
+                                >
+                                    <Typography sx={{ textAlign: 'center' }}>{route.label}</Typography>
                                 </MenuItem>
                             ))}
                         </Menu>
@@ -181,17 +188,20 @@ function ResponsiveAppBar() {
                         THE GATEKEEPER
                     </Typography>
                     <Box sx={{ flexGrow: 1, display: { xs: 'none', md: 'flex' } }}>
-                        {navigationOptions.map((option) => (
+                        {navigationOptions.map((route) => (
                             <Button
-                                key={option}
-                                sx={{ my: 2, color: 'white', display: 'block' }}
-                                onPointerDown={() => {
-                                    dispatch(setUserNavigation(option as any as NavigationTab))
-                                    setAnchorElNav(null);
-                                }
-                                }
+                                key={route.path}
+                                component={Link}
+                                href={route.path}
+                                sx={{
+                                    my: 2,
+                                    color: 'white',
+                                    display: 'block',
+                                    borderBottom: isActive(route.path) ? '2px solid white' : '2px solid transparent',
+                                    borderRadius: 0,
+                                }}
                             >
-                                {option}
+                                {route.label}
                             </Button>
                         ))}
                     </Box>
@@ -261,7 +271,7 @@ function ResponsiveAppBar() {
                                             <MenuItem onClick={() => auth.signoutRedirect({ post_logout_redirect_uri: window.location.origin })}>Logout</MenuItem>
                                         </span>
                                     ) : (
-                                        <MenuItem onClick={() => auth.signinRedirect()}>Login</MenuItem>
+                                        <MenuItem onClick={() => auth.signinRedirect({ state: { returnTo: pathname } })}>Login</MenuItem>
                                     )}
                                 </Menu>
                             </div>

@@ -1,0 +1,72 @@
+'use client';
+
+import React, { useEffect } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
+import { useAuth } from 'react-oidc-context';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import CircularProgress from '@mui/material/CircularProgress';
+import Typography from '@mui/material/Typography';
+import { useAppSelector } from '@/store/hooks';
+import { Ability, hasAbility, useAbilities } from '../common/abilities';
+import { appRoutes, isTabEnabled } from '../common/routes';
+import { NavigationTab } from '@/store/features/userSlice';
+
+interface PageGuardProps {
+    /** The ability needed to see the page. Without it the page is public. */
+    requires?: Ability;
+    /** The tab the admin can switch off; a switched-off page redirects to the first enabled one. */
+    tab?: NavigationTab;
+    children: React.ReactNode;
+}
+
+/**
+ * Shows a page only to users who may see it. This only hides UI: the backend enforces the same rules.
+ */
+export const PageGuard: React.FC<PageGuardProps> = ({ requires, tab, children }) => {
+    const abilities = useAbilities();
+    const auth = useAuth();
+    const router = useRouter();
+    const pathname = usePathname();
+    const enabledTabs = useAppSelector(state => state.viewStateSlice.appConfiguration.enabledTabs);
+    const tabEnabled = isTabEnabled(tab, enabledTabs);
+
+    useEffect(() => {
+        if (tabEnabled) return;
+        const fallback = appRoutes.find(r => r.tab && !r.requires && isTabEnabled(r.tab, enabledTabs));
+        if (fallback && fallback.path !== pathname) {
+            router.replace(fallback.path);
+        }
+    }, [tabEnabled, enabledTabs, pathname, router]);
+
+    if (!tabEnabled) return null;
+
+    if (requires && abilities.isLoading) {
+        return (
+            <Box sx={{ display: 'flex', justifyContent: 'center', mt: 4 }}>
+                <CircularProgress />
+            </Box>
+        );
+    }
+
+    if (requires && !abilities.isAuthenticated) {
+        return (
+            <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, mt: 4 }}>
+                <Typography color="primary">Please login to join the game</Typography>
+                <Button variant="contained" onClick={() => auth.signinRedirect({ state: { returnTo: pathname } })}>
+                    Login
+                </Button>
+            </Box>
+        );
+    }
+
+    if (requires && !hasAbility(abilities, requires)) {
+        return (
+            <Box sx={{ display: 'flex', justifyContent: 'center', mt: 4 }}>
+                <Typography color="error">You do not have access to this page.</Typography>
+            </Box>
+        );
+    }
+
+    return <>{children}</>;
+};

@@ -29,9 +29,11 @@ interface KeycloakUserVote {
 
 interface Props {
     accessToken: string | undefined;
+    /** The logged-in user; voting for yourself is not allowed (the backend rejects it too). */
+    currentUsername: string | undefined;
 }
 
-export const KeycloakUsersTab: React.FC<Props> = ({ accessToken }) => {
+export const KeycloakUsersTab: React.FC<Props> = ({ accessToken, currentUsername }) => {
     const votingDisabled = useAppSelector(state => state.viewStateSlice.appConfiguration.votingDisabled);
     const [users, setUsers] = useState<KeycloakUser[]>([]);
     const [loading, setLoading] = useState(true);
@@ -119,7 +121,8 @@ export const KeycloakUsersTab: React.FC<Props> = ({ accessToken }) => {
                                         variant="contained"
                                         size="small"
                                         onClick={() => handleVote(user.username)}
-                                        disabled={!accessToken || votingDisabled || votingFor === user.username}
+                                        disabled={!accessToken || votingDisabled || votingFor === user.username
+                                            || user.username.toLowerCase() === currentUsername?.toLowerCase()}
                                     >
                                         {votingFor === user.username ? <CircularProgress size={18} /> : '👍 Vote'}
                                     </Button>

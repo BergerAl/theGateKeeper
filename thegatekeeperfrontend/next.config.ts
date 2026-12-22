@@ -1,6 +1,8 @@
 // @ts-check
 const { PHASE_DEVELOPMENT_SERVER } = require('next/constants')
 
+// Every page is exported as <route>/index.html (trailingSlash), so the ASP.NET static file
+// middleware serves /admin/ from admin/index.html without extra routing.
 // @ts-ignore
 module.exports = (phase, { defaultConfig }) => {
   if (phase === PHASE_DEVELOPMENT_SERVER) {
@@ -10,6 +12,7 @@ module.exports = (phase, { defaultConfig }) => {
         NEXT_PUBLIC_OIDC_REDIRECT_URI: "http://localhost:3000/",
       },
       devIndicators: false,
+      trailingSlash: true,
       async rewrites() {
         return [
           {
@@ -32,6 +35,7 @@ module.exports = (phase, { defaultConfig }) => {
       NEXT_PUBLIC_OIDC_REDIRECT_URI: "https://bergeral.me/",
     },
     devIndicators: false,
+    trailingSlash: true,
     assetPrefix: "",
     output: 'export'
   }

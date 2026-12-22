@@ -1,12 +1,6 @@
+'use client';
 import React, { useEffect } from 'react';
-import Table from '@mui/material/Table';
-import TableBody from '@mui/material/TableBody';
-import TableCell from '@mui/material/TableCell';
-import TableContainer from '@mui/material/TableContainer';
-import TableHead from '@mui/material/TableHead';
-import TableRow from '@mui/material/TableRow';
 import Paper from '@mui/material/Paper';
-import SwipeableDrawer from '@mui/material/SwipeableDrawer';
 import IconButton from '@mui/material/IconButton';
 import DeleteIcon from '@mui/icons-material/Delete';
 import CasinoIcon from '@mui/icons-material/Casino';
@@ -14,26 +8,27 @@ import Divider from '@mui/material/Divider';
 import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
 import ListItemText from '@mui/material/ListItemText';
-import { Select, MenuItem, InputLabel, FormControl, Box, SelectChangeEvent, Fab, Button, TextField, FormGroup, FormControlLabel, Checkbox, Typography, Switch } from '@mui/material'
-import AddIcon from '@mui/icons-material/Add'
+import { Select, MenuItem, InputLabel, FormControl, Box, SelectChangeEvent, Button, TextField, FormGroup, FormControlLabel, Checkbox, Typography, Switch } from '@mui/material'
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import { AppConfigurationDtoV1, DisplayedView } from '../../types';
-import { fetchCurrentVoteStandings, updateConfiguration, domainUrlPrefix } from '@/store/backEndCalls';
-import { useAuth } from 'react-oidc-context';
+import { updateConfiguration, domainUrlPrefix } from '@/store/backEndCalls';
 import { NavigationTab } from '@/store/features/userSlice';
+import { useAbilities } from '../common/abilities';
 interface SelectOption {
     value: string
     label: string
 }
 
-const AdminControl = () => {
+/**
+ * The admin page content. The page is guarded by the admin ability, and every call here needs the Admin role
+ * on the backend as well.
+ */
+const AdminPanel = () => {
     const dispatch = useAppDispatch()
-    const [open, setOpen] = React.useState(false)
     const actualConfig = useAppSelector(state => state.viewStateSlice.appConfiguration)
-    const currentVoting = useAppSelector(state => state.viewStateSlice.voteStandings)
     const [appConfig, setAppConfig] = React.useState<AppConfigurationDtoV1>(actualConfig)
     const [timerMinutes, setTimerMinutes] = React.useState(0);
-    const auth = useAuth();
+    const { accessToken } = useAbilities();
     const [broadcastTitle, setBroadcastTitle] = React.useState('The GateKeeper');
     const [broadcastBody, setBroadcastBody] = React.useState('');
     const [broadcasting, setBroadcasting] = React.useState(false);
@@ -45,40 +40,14 @@ const AdminControl = () => {
     const [selectedWheelUser, setSelectedWheelUser] = React.useState('');
     const [openingWheel, setOpeningWheel] = React.useState(false);
 
-    // Check for Admin role in access token
-    // Option A: uses a custom realm role named 'Admin' assigned to the user in Keycloak
-    // Option B: uses the built-in 'realm-admin' role from the realm-management client
-    const hasAdminRole = (() => {
-        if (auth.user?.access_token) {
-            try {
-                const base64url = auth.user.access_token.split('.')[1]
-                    .replace(/-/g, '+').replace(/_/g, '/');
-                const payload = JSON.parse(atob(base64url));
-
-                if (Array.isArray(payload.realm_access?.roles) && payload.realm_access.roles.includes('Admin')) return true;
-
-                const realmMgmt = payload.resource_access?.['realm-management'];
-                if (Array.isArray(realmMgmt?.roles) && realmMgmt.roles.includes('realm-admin')) return true;
-            } catch {
-                return false;
-            }
-        }
-        return false;
-    })();
-
     useEffect(() => {
-        dispatch(fetchCurrentVoteStandings())
-        // eslint-disable-next-line
-    }, []);
-
-    useEffect(() => {
-        if (!open) return;
+        if (!accessToken) return;
         fetch(`${domainUrlPrefix()}/api/wheel/options`)
             .then(r => r.ok ? r.json() : Promise.reject())
             .then((data: { options: string[] }) => setWheelOptions(data.options ?? []))
             .catch(console.error);
         fetch(`${domainUrlPrefix()}/api/keycloak/users`, {
-            headers: { Authorization: `Bearer ${auth.user?.access_token}` },
+            headers: { Authorization: `Bearer ${accessToken}` },
         })
             .then(r => r.ok ? r.json() : Promise.reject())
             .then((data: { username: string; firstName?: string; lastName?: string }[]) => {
@@ -86,8 +55,7 @@ const AdminControl = () => {
                 if (data.length > 0) setSelectedWheelUser(prev => prev || data[0].username);
             })
             .catch(console.error);
-        // eslint-disable-next-line
-    }, [open]);
+    }, [accessToken]);
 
     const handleAddWheelOption = () => {
         const trimmed = newWheelOption.trim();
@@ -107,7 +75,7 @@ const AdminControl = () => {
                 method: 'PUT',
                 headers: {
                     'Content-Type': 'application/json',
-                    Authorization: `Bearer ${auth.user?.access_token}`,
+                    Authorization: `Bearer ${accessToken}`,
                 },
                 body: JSON.stringify({ options: wheelOptions }),
             });
@@ -154,7 +122,7 @@ const AdminControl = () => {
         try {
             await fetch(`${domainUrlPrefix()}/api/keycloak/userVotes/reset`, {
                 method: 'POST',
-                headers: { Authorization: `Bearer ${auth.user?.access_token}` },
+                headers: { Authorization: `Bearer ${accessToken}` },
             });
         } finally {
             setResettingVotes(false);
@@ -175,11 +143,11 @@ const AdminControl = () => {
         if (!broadcastTitle || !broadcastBody) return;
         setBroadcasting(true);
         try {
-            await fetch('/api/notifications/broadcast', {
+            await fetch(`${domainUrlPrefix()}/api/notifications/broadcast`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    Authorization: `Bearer ${auth.user?.access_token}`,
+                    Authorization: `Bearer ${accessToken}`,
                 },
                 body: JSON.stringify({ title: broadcastTitle, body: broadcastBody }),
             });
@@ -188,30 +156,10 @@ const AdminControl = () => {
         }
     };
 
-    if (!hasAdminRole) return null;
-
     return (
-        <>
-            <Box sx={{ position: 'fixed', bottom: 16, right: 16, zIndex: 100 }}>
-                <Fab
-                    color="primary"
-                    onClick={() => setOpen(true)}
-                    sx={{ boxShadow: 3 }}
-                >
-                    <AddIcon />
-                </Fab>
-            </Box>
-            <SwipeableDrawer
-                anchor="right"
-                open={open}
-                onClose={() => setOpen(false)}
-                onOpen={() => setOpen(true)}
-                disableBackdropTransition={typeof window !== 'undefined' &&
-                    /iPad|iPhone|iPod/.test(window.navigator.userAgent)}
-                disableDiscovery={typeof window !== 'undefined' &&
-                    /iPad|iPhone|iPod/.test(window.navigator.userAgent)}
-            >
-                <Box sx={{ width: 250, p: 2 }}>
+        <Paper sx={{ maxWidth: 480, mx: 'auto', my: 2, p: 2 }}>
+            <Typography variant="h6" color="primary" sx={{ mb: 2 }}>Admin</Typography>
+                <Box>
                     <FormControl fullWidth>
                         <InputLabel>Select an display option</InputLabel>
                         <Select
@@ -292,27 +240,6 @@ const AdminControl = () => {
                         </FormGroup>
                     </Box>
                 </Box>
-                {/* <TableContainer component={Paper} >
-                    <Table sx={{ minWidth: 200 }} aria-label="simple table">
-                        <TableHead>
-                            <TableRow>
-                                <TableCell>Name</TableCell>
-                                <TableCell align="right">Votes</TableCell>
-                            </TableRow>
-                        </TableHead>
-                        <TableBody>
-                            {currentVoting.map((row) => (
-                                <TableRow
-                                    key={row.playerName}
-                                >
-                                    <TableCell align="left">{row.playerName}</TableCell>
-                                    <TableCell align="right">{row.votes}</TableCell>
-                                </TableRow>
-                            ))}
-                        </TableBody>
-                    </Table>
-                </TableContainer>
-                <Button onPointerDown={() => dispatch(fetchCurrentVoteStandings())} variant="contained">{"Refresh"}</Button> */}
                 <Button
                     onPointerDown={() => {
                         const configToSave = {
@@ -323,7 +250,7 @@ const AdminControl = () => {
                                     ? new Date(Date.now() + timerMinutes * 60000).toISOString()
                                     : appConfig.votingEndsAt
                         };
-                        dispatch(updateConfiguration({ appConfig: configToSave as AppConfigurationDtoV1, token: auth.user?.access_token }));
+                        dispatch(updateConfiguration({ appConfig: configToSave as AppConfigurationDtoV1, token: accessToken }));
                     }}
                     variant="contained"
                 >{"Save config"}</Button>
@@ -401,7 +328,7 @@ const AdminControl = () => {
                                 method: 'POST',
                                 headers: {
                                     'Content-Type': 'application/json',
-                                    Authorization: `Bearer ${auth.user?.access_token}`,
+                                    Authorization: `Bearer ${accessToken}`,
                                 },
                                 body: JSON.stringify({ selectedUser: selectedWheelUser }),
                             });
@@ -438,9 +365,8 @@ const AdminControl = () => {
                         {broadcasting ? 'Sending...' : 'Send push to all'}
                     </Button>
                 </Box>
-            </SwipeableDrawer>
-        </>
+        </Paper>
     )
 }
 
-export default AdminControl
+export default AdminPanel
