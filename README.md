@@ -80,3 +80,27 @@ The backend reads the user list with its own client instead of the master admin:
 
 Admin functions need the realm role `Admin` (or the client role `realm-management` → `realm-admin`).
 The backend enforces it; the frontend only hides what a user cannot use.
+
+Frontend routes: `/` standings, `/results/`, `/users/` and `/votes/` (logged in), `/admin/` (Admin).
+
+## Tests and CI
+
+```sh
+dotnet test --solution TheGatekeeper.sln
+```
+
+The tests start the real API pipeline in memory with test-signed tokens; MongoDB, Keycloak and Riot are substitutes.
+They do not need the secrets or a network connection.
+
+`.github/workflows/ci.yml` builds and tests the backend, checks NuGet and npm for known vulnerabilities,
+generates the contract types, builds the frontend and builds the Docker image (without pushing it).
+Dependabot (`.github/dependabot.yml`) opens weekly update PRs for NuGet, npm, Docker and the GitHub Actions.
+
+To build the frontend locally, generate the types first:
+
+```sh
+dotnet tool install -g dotnet-typegen --version 7.0.0
+dotnet build TheGatekeeper.Contracts -c Release
+dotnet-typegen generate -p TheGatekeeper.Contracts
+cd thegatekeeperfrontend && npm ci && npm run build
+```

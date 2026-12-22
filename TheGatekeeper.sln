@@ -3,9 +3,11 @@ Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.9.34723.18
 MinimumVisualStudioVersion = 10.0.40219.1
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "TheGateKeeper.Server", "TheGateKeeper.Server\TheGateKeeper.Server.csproj", "{0BE880F8-39AD-44C5-AA4D-8B22BD1B902B}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "TheGateKeeper.Server", "TheGatekeeper.Server\TheGateKeeper.Server.csproj", "{0BE880F8-39AD-44C5-AA4D-8B22BD1B902B}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TheGatekeeper.Contracts", "TheGatekeeper.Contracts\TheGatekeeper.Contracts.csproj", "{C23B8007-DB96-4054-A24D-BA3D2095918E}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TheGatekeeper.Server.Tests", "TheGatekeeper.Server.Tests\TheGatekeeper.Server.Tests.csproj", "{05181796-8686-4EC7-AFF2-B680970F40F1}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -41,6 +43,18 @@ Global
 		{C23B8007-DB96-4054-A24D-BA3D2095918E}.Release|x64.Build.0 = Release|Any CPU
 		{C23B8007-DB96-4054-A24D-BA3D2095918E}.Release|x86.ActiveCfg = Release|Any CPU
 		{C23B8007-DB96-4054-A24D-BA3D2095918E}.Release|x86.Build.0 = Release|Any CPU
+		{05181796-8686-4EC7-AFF2-B680970F40F1}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{05181796-8686-4EC7-AFF2-B680970F40F1}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{05181796-8686-4EC7-AFF2-B680970F40F1}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{05181796-8686-4EC7-AFF2-B680970F40F1}.Debug|x64.Build.0 = Debug|Any CPU
+		{05181796-8686-4EC7-AFF2-B680970F40F1}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{05181796-8686-4EC7-AFF2-B680970F40F1}.Debug|x86.Build.0 = Debug|Any CPU
+		{05181796-8686-4EC7-AFF2-B680970F40F1}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{05181796-8686-4EC7-AFF2-B680970F40F1}.Release|Any CPU.Build.0 = Release|Any CPU
+		{05181796-8686-4EC7-AFF2-B680970F40F1}.Release|x64.ActiveCfg = Release|Any CPU
+		{05181796-8686-4EC7-AFF2-B680970F40F1}.Release|x64.Build.0 = Release|Any CPU
+		{05181796-8686-4EC7-AFF2-B680970F40F1}.Release|x86.ActiveCfg = Release|Any CPU
+		{05181796-8686-4EC7-AFF2-B680970F40F1}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
