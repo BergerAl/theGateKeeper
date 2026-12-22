@@ -1,5 +1,6 @@
-﻿using MongoDB.Driver;
+using MongoDB.Driver;
 using TheGatekeeper.Contracts;
+using TheGateKeeper.Server.Logging;
 using TheGateKeeper.Server.UserVotes;
 
 namespace TheGateKeeper.Server.InfrastructureService
@@ -21,18 +22,18 @@ namespace TheGateKeeper.Server.InfrastructureService
 
         public async Task StartAsync(CancellationToken cancellationToken)
         {
-            _logger.LogInformation("Starting startup task...");
+            _logger.StartupStarted();
             try
             {
                 await CreateCollectionsAsync(cancellationToken).ConfigureAwait(false);
                 await CreateIndexesAsync(cancellationToken).ConfigureAwait(false);
                 await SeedDocumentsAsync(cancellationToken).ConfigureAwait(false);
-                _logger.LogInformation("Startup task completed successfully");
+                _logger.StartupCompleted();
             }
             catch (Exception ex)
             {
                 // Keep the app running so the health endpoint can report the database problem.
-                _logger.LogError(ex, "Startup task failed");
+                _logger.StartupFailed(ex);
             }
         }
 
@@ -69,7 +70,7 @@ namespace TheGateKeeper.Server.InfrastructureService
             catch (MongoCommandException ex)
             {
                 // Fails when duplicate usernames already exist; voting still works, but remove the duplicates.
-                _logger.LogError(ex, "Could not create the unique index on {Collection}.Username. Remove duplicate usernames.", UserVoteRepository.CollectionName);
+                _logger.UniqueIndexFailed(UserVoteRepository.CollectionName, ex);
             }
         }
 

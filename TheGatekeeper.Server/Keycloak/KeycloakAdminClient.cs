@@ -3,6 +3,7 @@ using Microsoft.Extensions.Options;
 using System.Net.Http.Headers;
 using System.Text.Json.Serialization;
 using TheGateKeeper.Server.Configuration;
+using TheGateKeeper.Server.Logging;
 
 namespace TheGateKeeper.Server.Keycloak
 {
@@ -11,9 +12,15 @@ namespace TheGateKeeper.Server.Keycloak
     internal interface IKeycloakAdminClient
     {
         /// <summary>
-        /// Returns all users of the realm. The list is cached for a minute.
+        /// Returns all users of the realm. The list is cached for a minute; use it for display only.
         /// </summary>
         Task<IReadOnlyList<KeycloakUser>> GetUsersAsync(CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Looks up one user by exact username, without the cache, so enabling or disabling a user counts at once.
+        /// </summary>
+        /// <returns>The user, or null when no user has that username.</returns>
+        Task<KeycloakUser?> FindUserAsync(string username, CancellationToken cancellationToken);
     }
 
     /// <summary>
@@ -24,7 +31,6 @@ namespace TheGateKeeper.Server.Keycloak
         IHttpClientFactory httpClientFactory,
         IMemoryCache cache,
         IOptions<KeycloakAdminConfig> options,
-        IConfiguration configuration,
         ILogger<KeycloakAdminClient> logger) : IKeycloakAdminClient
     {
         public const string HttpClientName = "keycloak-admin";
@@ -39,27 +45,41 @@ namespace TheGateKeeper.Server.Keycloak
                 return cached;
             }
 
+            var result = await QueryUsersAsync("max=500&briefRepresentation=true", cancellationToken).ConfigureAwait(false);
+            cache.Set(UsersCacheKey, result, UsersCacheDuration);
+            return result;
+        }
+
+        public async Task<KeycloakUser?> FindUserAsync(string username, CancellationToken cancellationToken)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(username);
+
+            var users = await QueryUsersAsync(
+                $"username={Uri.EscapeDataString(username)}&exact=true&briefRepresentation=true",
+                cancellationToken).ConfigureAwait(false);
+            return users.FirstOrDefault(u => string.Equals(u.Username, username, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private async Task<IReadOnlyList<KeycloakUser>> QueryUsersAsync(string query, CancellationToken cancellationToken)
+        {
             var config = options.Value;
             var token = await GetAccessTokenAsync(cancellationToken).ConfigureAwait(false);
             using var request = new HttpRequestMessage(HttpMethod.Get,
-                $"{config.BaseUrl.TrimEnd('/')}/admin/realms/{Uri.EscapeDataString(config.Realm)}/users?max=500&briefRepresentation=true");
+                $"{config.BaseUrl.TrimEnd('/')}/admin/realms/{Uri.EscapeDataString(config.Realm)}/users?{query}");
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
             using var response = await httpClientFactory.CreateClient(HttpClientName).SendAsync(request, cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
-                logger.LogWarning("Reading users from Keycloak failed with status {StatusCode}.", response.StatusCode);
+                logger.KeycloakRequestRejected("user query", (int)response.StatusCode);
                 throw new HttpRequestException($"Reading users from Keycloak failed with status {(int)response.StatusCode}.");
             }
 
             var users = await response.Content.ReadFromJsonAsync<List<UserRepresentation>>(cancellationToken).ConfigureAwait(false) ?? [];
-            IReadOnlyList<KeycloakUser> result = users
+            return users
                 .Where(u => !string.IsNullOrWhiteSpace(u.Id) && !string.IsNullOrWhiteSpace(u.Username))
                 .Select(u => new KeycloakUser(u.Id!, u.Username!, u.FirstName, u.LastName, u.Enabled ?? true))
                 .ToList();
-
-            cache.Set(UsersCacheKey, result, UsersCacheDuration);
-            return result;
         }
 
         private async Task<string> GetAccessTokenAsync(CancellationToken cancellationToken)
@@ -70,23 +90,27 @@ namespace TheGateKeeper.Server.Keycloak
             }
 
             var config = options.Value;
-            var clientSecret = SecretsHelper.GetSecret(configuration, "keycloak_backend_client_secret").Trim();
+            if (string.IsNullOrWhiteSpace(config.ClientSecret))
+            {
+                throw new InvalidOperationException(
+                    "The Keycloak client secret is missing. Put it into the secret file keycloak_backend_client_secret.");
+            }
 
             using var content = new FormUrlEncodedContent(new Dictionary<string, string>
             {
                 ["grant_type"] = "client_credentials",
                 ["client_id"] = config.ClientId,
-                ["client_secret"] = clientSecret,
+                ["client_secret"] = config.ClientSecret,
             });
 
             using var response = await httpClientFactory.CreateClient(HttpClientName).PostAsync(
-                $"{config.BaseUrl.TrimEnd('/')}/realms/{Uri.EscapeDataString(config.Realm)}/protocol/openid-connect/token",
+                new Uri($"{config.BaseUrl.TrimEnd('/')}/realms/{Uri.EscapeDataString(config.Realm)}/protocol/openid-connect/token"),
                 content,
                 cancellationToken).ConfigureAwait(false);
 
             if (!response.IsSuccessStatusCode)
             {
-                logger.LogWarning("Keycloak service-account login failed with status {StatusCode}.", response.StatusCode);
+                logger.KeycloakRequestRejected("service-account login", (int)response.StatusCode);
                 throw new HttpRequestException($"Keycloak service-account login failed with status {(int)response.StatusCode}.");
             }
 

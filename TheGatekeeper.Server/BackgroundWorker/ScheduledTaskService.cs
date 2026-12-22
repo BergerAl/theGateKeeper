@@ -1,7 +1,8 @@
-﻿using Microsoft.AspNetCore.SignalR;
+using Microsoft.AspNetCore.SignalR;
 using MongoDB.Driver;
 using System.Text.Json;
 using TheGateKeeper.Server.InfrastructureService;
+using TheGateKeeper.Server.Logging;
 using TheGatekeeper.Contracts;
 
 namespace TheGateKeeper.Server.BackgroundWorker
@@ -23,7 +24,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
             {
                 try
                 {
-                    _logger.LogInformation($"ScheduledTaskService started process");
+                    _logger.ScheduledRoundStarted();
 
                     var now = DateTime.UtcNow;
                     var blockedPlayers = await _playersCollection.Find(t =>
@@ -38,7 +39,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
                         }
                         catch (Exception ex) when (ex is not OperationCanceledException)
                         {
-                            _logger.LogError(ex, "Sending the blocked players failed");
+                            _logger.SendingBlockedPlayersFailed(ex);
                         }
                     }
 
@@ -57,7 +58,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
                         }
                         catch (Exception ex) when (ex is not OperationCanceledException)
                         {
-                            _logger.LogError(ex, "Unblocking players failed");
+                            _logger.UnblockingPlayersFailed(ex);
                         }
                     }
 
@@ -66,7 +67,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
                     // Auto-disable voting when the timer expires
                     if (appConfig?.VotingEndsAt != null && appConfig.VotingEndsAt <= now && !appConfig.VotingDisabled)
                     {
-                        _logger.LogInformation("Voting timer expired, auto-disabling voting.");
+                        _logger.VotingTimerExpired();
                         var emptyFilter2 = Builders<AppConfigurationDaoV1>.Filter.Empty;
                         var timerUpdate = Builders<AppConfigurationDaoV1>.Update
                             .Set(doc => doc.VotingDisabled, true)
@@ -89,21 +90,21 @@ namespace TheGateKeeper.Server.BackgroundWorker
                             }
                             catch (Exception ex)
                             {
-                                _logger.LogError($"Error sending messages to frontend on UpdateConfigurationAsync: {ex.Message}");
+                                _logger.SendingConfigurationFailed(ex);
                             }
                         }
                     }
-                    _logger.LogInformation($"ScheduledTaskService finished process successfully");
+                    _logger.ScheduledRoundFinished();
                     
                 }
                 catch (OperationCanceledException)
                 {
-                    _logger.LogInformation("ScheduledTaskService is shutting down");
+                    _logger.ServiceShuttingDown(nameof(ScheduledTaskService));
                     break;
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError($"Error during ScheduledTaskService: {ex.Message}");
+                    _logger.ScheduledRoundFailed(ex);
                 }
                 
                 try
@@ -112,7 +113,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
                 }
                 catch (OperationCanceledException)
                 {
-                    _logger.LogInformation("ScheduledTaskService is shutting down");
+                    _logger.ServiceShuttingDown(nameof(ScheduledTaskService));
                     break;
                 }
             }

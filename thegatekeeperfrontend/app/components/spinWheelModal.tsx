@@ -35,10 +35,12 @@ export const SpinWheelModal: React.FC<SpinWheelModalProps> = ({ open, onClose, u
     const [result, setResult] = useState<string | null>(null)
     const [loading, setLoading] = useState(false)
     const [notifying, setNotifying] = useState(false)
+    const [saveError, setSaveError] = useState<string | null>(null)
 
     useEffect(() => {
         if (!open) return
         setResult(null)
+        setSaveError(null)
         setMustSpin(false)
         setLoading(true)
 
@@ -74,8 +76,9 @@ export const SpinWheelModal: React.FC<SpinWheelModalProps> = ({ open, onClose, u
         setResult(landedOption)
 
         setNotifying(true)
+        setSaveError(null)
         try {
-            await fetch(`${domainUrlPrefix()}/api/wheel/spin`, {
+            const response = await fetch(`${domainUrlPrefix()}/api/wheel/spin`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
@@ -83,8 +86,13 @@ export const SpinWheelModal: React.FC<SpinWheelModalProps> = ({ open, onClose, u
                 },
                 body: JSON.stringify({ selectedUser: username, result: landedOption }),
             })
+            if (!response.ok) {
+                const body = await response.json().catch(() => null) as { message?: string } | null
+                setSaveError(body?.message ?? `The result could not be saved (status ${response.status}).`)
+            }
         } catch (err) {
             console.error('Failed to send spin notification:', err)
+            setSaveError('The result could not be saved. Check your connection.')
         } finally {
             setNotifying(false)
         }
@@ -141,6 +149,11 @@ export const SpinWheelModal: React.FC<SpinWheelModalProps> = ({ open, onClose, u
                                     {username} spun the wheel and landed on &ldquo;{result}&rdquo;!
                                     {notifying && ' Notifying subscribers…'}
                                 </Typography>
+                                {saveError && (
+                                    <Typography variant="body2" color="error" sx={{ mt: 1 }}>
+                                        {saveError}
+                                    </Typography>
+                                )}
                             </Box>
                         )}
 

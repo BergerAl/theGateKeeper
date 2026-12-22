@@ -40,8 +40,12 @@ const AdminPanel = () => {
     const [selectedWheelUser, setSelectedWheelUser] = React.useState('');
     const [openingWheel, setOpeningWheel] = React.useState(false);
 
+    // Load once per visit. The token renews silently every few minutes; reloading then would throw away
+    // unsaved edits to the wheel options.
+    const loadedRef = React.useRef(false);
     useEffect(() => {
-        if (!accessToken) return;
+        if (!accessToken || loadedRef.current) return;
+        loadedRef.current = true;
         fetch(`${domainUrlPrefix()}/api/wheel/options`)
             .then(r => r.ok ? r.json() : Promise.reject())
             .then((data: { options: string[] }) => setWheelOptions(data.options ?? []))

@@ -1,7 +1,8 @@
-﻿using MongoDB.Driver;
+using MongoDB.Driver;
 using System.Text;
 using System.Text.Json;
 using TheGateKeeper.Server.InfrastructureService;
+using TheGateKeeper.Server.Logging;
 using TheGateKeeper.Server.RiotsApiService;
 using TheGatekeeper.Contracts;
 
@@ -47,13 +48,13 @@ namespace TheGateKeeper.Server.BackgroundWorker
             {
                 try
                 {
-                    _logger.LogInformation("Checking if PlayerList changed");
+                    _logger.CheckingPlayerList();
                     foreach (var item in CurrentPlayerList.ConstUserList())
                     {
                         var filter = Builders<PlayerDaoV1>.Filter.Where(u => u.UserName == item.Name && u.Tag == item.Tag);
                         if (await _playersCollection.CountDocumentsAsync(filter, cancellationToken: stoppingToken) == 0)
                         {
-                            _logger.LogDebug("Adding new player to database {UserName} #{Tag}", item.Name, item.Tag);
+                            _logger.AddingPlayer(item.Name, item.Tag);
                             await AddNewDataBaseEntry(item.Name, item.Tag, stoppingToken);
                         }
                     }
@@ -67,35 +68,35 @@ namespace TheGateKeeper.Server.BackgroundWorker
                         }
                         catch (Exception ex) when (ex is not OperationCanceledException)
                         {
-                            _logger.LogError(ex, "Updating player {UserName} failed", player.UserName);
+                            _logger.PlayerUpdateFailed(player.UserName, ex);
                         }
                     }
                     await NotifyDiscordGateKeeperPlaying(stoppingToken);
                     var updatedStandings = await _playersCollection.GetAllRanksFromCollection(_mapper, _logger).ConfigureAwait(false);
                     await CompareStandings(updatedStandings.ToList().FrontEndInfoListToStandings().ToList(), stoppingToken).ConfigureAwait(false);
 
-                    _logger.LogInformation($"BackgroundWorker finished process successfully");
+                    _logger.BackgroundRoundFinished();
 
                 }
                 catch (TaskCanceledException ex)
                 {
-                    _logger.LogWarning(ex, "HTTP request timed out or was canceled");
+                    _logger.HttpRequestCanceled(ex);
                 }
                 catch (OperationCanceledException)
                 {
-                    _logger.LogWarning("Data fetch operation cancelled");
+                    _logger.DataFetchCanceled();
                 }
                 catch (HttpRequestException ex)
                 {
-                    _logger.LogError(ex, "Error fetching data from API");
+                    _logger.RiotRequestFailed(ex);
                 }
                 catch (MongoException ex)
                 {
-                    _logger.LogError(ex, "Error saving data to MongoDB");
+                    _logger.DatabaseWriteFailed(ex);
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, "Unexpected error occurred");
+                    _logger.BackgroundRoundFailed(ex);
                 }
 
                 try
@@ -104,7 +105,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
                 }
                 catch (OperationCanceledException)
                 {
-                    _logger.LogInformation("BackgroundWorker is shutting down");
+                    _logger.ServiceShuttingDown(nameof(BackgroundWorker));
                     break;
                 }
             }
@@ -112,10 +113,11 @@ namespace TheGateKeeper.Server.BackgroundWorker
 
         private async Task UpdatePlayerAsync(PlayerDaoV1 player, CancellationToken stoppingToken)
         {
-            var puuid = player.Summoner?.puuid ?? player.Account?.puuid;
+            // Blank, not only null: a failed summoner lookup stores an empty puuid, so the account puuid comes first.
+            var puuid = new[] { player.Account?.puuid, player.Summoner?.puuid }.FirstOrDefault(p => !string.IsNullOrWhiteSpace(p));
             if (string.IsNullOrWhiteSpace(puuid))
             {
-                _logger.LogWarning("Player {UserName} has no puuid, skipping", player.UserName);
+                _logger.PlayerWithoutPuuid(player.UserName);
                 return;
             }
 
@@ -125,7 +127,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
                 return;
             }
 
-            _logger.LogDebug("Updating entries for {UserName}", player.UserName);
+            _logger.UpdatingEntries(player.UserName);
             var filter = Builders<PlayerDaoV1>.Filter.Where(u => u.UserName == player.UserName && u.Tag == player.Tag);
             var update = Builders<PlayerDaoV1>.Update.Set(m => m.LeagueEntries, leagueEntries);
             await _playersCollection.UpdateOneAsync(filter, update, cancellationToken: stoppingToken);
@@ -159,7 +161,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
             var lastEntry = historyEntry.RankTimeLine.LastOrDefault();
             if (lastEntry is null || lastEntry.CombinedPoints != combinedPoints || lastEntry.DateTime.Date != DateTime.UtcNow.Date)
             {
-                _logger.LogDebug("Updating rank time line entries for {UserName}", player.UserName);
+                _logger.UpdatingRankTimeLine(player.UserName);
                 var historyUpdate = Builders<RankTimeLineEntryDaoV1>.Update.AddToSet(entry => entry.RankTimeLine, rankTimeLine);
                 await _historyCollection.UpdateOneAsync(historyFilter, historyUpdate, cancellationToken: stoppingToken);
             }
@@ -171,7 +173,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
             if (string.IsNullOrWhiteSpace(accountDto.puuid))
             {
                 // Retried in the next round instead of storing a player without an account.
-                _logger.LogWarning("Riot account {UserName} #{Tag} not found, not adding the player", userName, tag);
+                _logger.RiotAccountNotFound(userName, tag);
                 return;
             }
             var summonerDto = await GetSummonerDto(accountDto.puuid, stoppingToken);
@@ -215,14 +217,14 @@ namespace TheGateKeeper.Server.BackgroundWorker
                 if (!response.IsSuccessStatusCode)
                 {
                     var errorResponse = await response.Content.ReadFromJsonAsync<RiotErrorCodeDtoV1>();
-                    _logger.LogError($"Error during reading of account information: {errorResponse?.Status.message}");
+                    _logger.RiotLookupRejected("account", (int)response.StatusCode, errorResponse?.Status?.message);
                     return new AccountDtoV1();
                 }
                 return await response.Content.ReadFromJsonAsync<AccountDtoV1>().ConfigureAwait(false) ?? new AccountDtoV1();
             }
             catch (Exception e)
             {
-                _logger.LogError($"Error during fetching of account information. Exception {e}");
+                _logger.RiotLookupFailed("account", e);
                 return new AccountDtoV1();
             }
         }
@@ -237,14 +239,14 @@ namespace TheGateKeeper.Server.BackgroundWorker
                 if (!response.IsSuccessStatusCode)
                 {
                     var errorResponse = await response.Content.ReadFromJsonAsync<RiotErrorCodeDtoV1>();
-                    _logger.LogError($"Error during reading of summoner info with following error: {errorResponse?.Status.message}");
+                    _logger.RiotLookupRejected("summoner", (int)response.StatusCode, errorResponse?.Status?.message);
                     return new SummonerDtoV1();
                 }
                 return await response.Content.ReadFromJsonAsync<SummonerDtoV1>().ConfigureAwait(false) ?? new SummonerDtoV1();
             }
             catch (Exception e)
             {
-                _logger.LogError($"Error during fetching of summoner information. Exception {e}");
+                _logger.RiotLookupFailed("summoner", e);
                 return new SummonerDtoV1();
             }
         }
@@ -264,7 +266,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
             }
             catch (Exception e)
             {
-                _logger.LogError($"Error during fetching of league information. Exception {e}");
+                _logger.RiotLookupFailed("league", e);
                 throw;
             }
         }
@@ -277,7 +279,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
                 await InsertStandingsTable(newStandings).ConfigureAwait(false);
                 if (oldStandings.Count() != newStandings.Count())
                 {
-                    _logger.LogInformation("The compared standing list have a different amount of users. The comparing process will be skipped once.");
+                    _logger.StandingsCountChanged();
                     return;
                 }
 
@@ -296,13 +298,13 @@ namespace TheGateKeeper.Server.BackgroundWorker
 
                 if (swaps.Count > 0)
                 {
-                    _logger.LogInformation($"Item {swaps[0].Item.name} moved from position {swaps[0].OriginalIndex} to {swaps[0].NewIndex}");
+                    _logger.PlayerMoved(swaps[0].Item.name, swaps[0].OriginalIndex, swaps[0].NewIndex);
                     await NotifyDiscord(swaps, stoppingToken).ConfigureAwait(false);
                 }
             }
             catch (Exception e)
             {
-                _logger.LogError($"Error during comparing of standing lists. Exception {e}");
+                _logger.StandingsComparisonFailed(e);
                 throw;
             }
         }
@@ -332,7 +334,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
             }
             catch (Exception e)
             {
-                _logger.LogError($"Error during finding the standings table {e}");
+                _logger.StandingsReadFailed(e);
                 throw;
             }
         }
@@ -375,7 +377,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
                 var gateKeeper = await _playersCollection.Find(x => x.UserName == gateKeeperInfo.Name).FirstOrDefaultAsync(stoppingToken);
                 if (string.IsNullOrWhiteSpace(gateKeeper?.Account?.puuid))
                 {
-                    _logger.LogWarning("Gatekeeper {Name} is not a known player", gateKeeperInfo.Name);
+                    _logger.UnknownGateKeeper(gateKeeperInfo.Name);
                     return;
                 }
                 var url = $"{riotSpectatorId}{gateKeeper.Account.puuid}";
@@ -409,7 +411,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 // Logged only: a failing notification must not skip the standings comparison that follows.
-                _logger.LogError(ex, "Error during sending of discord message");
+                _logger.DiscordMessageFailed(ex);
             }
 #else
             await Task.CompletedTask;

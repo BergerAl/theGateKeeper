@@ -25,12 +25,20 @@ const tabAliases: Partial<Record<NavigationTab, string[]>> = {
     [NavigationTab.UserVotings]: ['UserVotings'],
 };
 
+/** Pages without a tab are always enabled. An empty list switches every tab off, as the admin saved it. */
 export function isTabEnabled(tab: NavigationTab | undefined, enabledTabs: string[] | undefined): boolean {
     if (!tab) return true;
     const enabled = enabledTabs ?? [];
-    // No configuration yet: show everything rather than nothing.
-    if (enabled.length === 0) return true;
     return enabled.includes(tab) || (tabAliases[tab] ?? []).some(alias => enabled.includes(alias));
+}
+
+/**
+ * Where to send a user whose page is switched off: the first enabled page they can open, otherwise the first
+ * enabled page at all (it asks them to log in). Undefined when every tab is switched off.
+ */
+export function fallbackRoute(enabledTabs: string[] | undefined, canOpen: (route: AppRoute) => boolean): AppRoute | undefined {
+    const enabled = appRoutes.filter(r => r.tab && isTabEnabled(r.tab, enabledTabs));
+    return enabled.find(canOpen) ?? enabled[0];
 }
 
 export function normalizePath(path: string): string {

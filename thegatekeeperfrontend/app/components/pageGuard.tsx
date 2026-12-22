@@ -9,7 +9,7 @@ import CircularProgress from '@mui/material/CircularProgress';
 import Typography from '@mui/material/Typography';
 import { useAppSelector } from '@/store/hooks';
 import { Ability, hasAbility, useAbilities } from '../common/abilities';
-import { appRoutes, isTabEnabled } from '../common/routes';
+import { fallbackRoute, isTabEnabled, normalizePath } from '../common/routes';
 import { NavigationTab } from '@/store/features/userSlice';
 
 interface PageGuardProps {
@@ -29,17 +29,34 @@ export const PageGuard: React.FC<PageGuardProps> = ({ requires, tab, children })
     const router = useRouter();
     const pathname = usePathname();
     const enabledTabs = useAppSelector(state => state.viewStateSlice.appConfiguration.enabledTabs);
+    const configLoaded = useAppSelector(state => state.viewStateSlice.appConfigurationLoaded);
     const tabEnabled = isTabEnabled(tab, enabledTabs);
+    const fallback = tab && configLoaded && !tabEnabled
+        ? fallbackRoute(enabledTabs, route => !route.requires || hasAbility(abilities, route.requires))
+        : undefined;
 
     useEffect(() => {
-        if (tabEnabled) return;
-        const fallback = appRoutes.find(r => r.tab && !r.requires && isTabEnabled(r.tab, enabledTabs));
-        if (fallback && fallback.path !== pathname) {
+        if (fallback && normalizePath(fallback.path) !== normalizePath(pathname)) {
             router.replace(fallback.path);
         }
-    }, [tabEnabled, enabledTabs, pathname, router]);
+    }, [fallback, pathname, router]);
 
-    if (!tabEnabled) return null;
+    // Until the configuration arrives it is unknown whether this tab is switched on.
+    if (tab && !configLoaded) {
+        return (
+            <Box sx={{ display: 'flex', justifyContent: 'center', mt: 4 }}>
+                <CircularProgress />
+            </Box>
+        );
+    }
+
+    if (!tabEnabled) {
+        return fallback ? null : (
+            <Box sx={{ display: 'flex', justifyContent: 'center', mt: 4 }}>
+                <Typography color="primary">Nothing to see here right now. Check back later.</Typography>
+            </Box>
+        );
+    }
 
     if (requires && abilities.isLoading) {
         return (

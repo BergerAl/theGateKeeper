@@ -3,19 +3,25 @@ using TheGateKeeper.Server.InfrastructureService;
 
 namespace TheGateKeeper.Server.WheelService
 {
+    /// <summary>
+    /// The user the admin opened the wheel for, with the options the wheel had at that moment.
+    /// The result is checked against these options, so editing the options during a spin does not lose the result.
+    /// </summary>
+    public sealed record PendingSpin(string User, IReadOnlyList<string> Options);
+
     public interface IWheelService
     {
         Task<List<string>> GetOptionsAsync();
         Task SaveOptionsAsync(List<string> options);
         Task NotifySpinResultAsync(string selectedUser, string result);
-        void SetPendingSpinUser(string username);
-        string? GetPendingSpinUser();
+        void SetPendingSpin(string username, IReadOnlyList<string> options);
+        PendingSpin? GetPendingSpin();
 
         /// <summary>
-        /// Clears the pending spin if it belongs to the given user. Only one caller can win, so a spin is reported once.
+        /// Clears the pending spin if it is still the given one. Only one caller can win, so a spin is reported once.
         /// </summary>
-        /// <returns>The name of the pending user when the claim succeeded, otherwise null.</returns>
-        string? TryClaimPendingSpin(string username);
+        /// <returns>True when this caller claimed the spin.</returns>
+        bool TryClaimPendingSpin(PendingSpin spin);
     }
 
     public class WheelService : IWheelService
@@ -23,7 +29,7 @@ namespace TheGateKeeper.Server.WheelService
         private readonly IMongoCollection<WheelConfigDaoV1> _collection;
         private readonly IWebPushNotificationService _pushService;
         private readonly ILogger<WheelService> _logger;
-        private string? _pendingSpinUser;
+        private PendingSpin? _pendingSpin;
 
         public WheelService(
             IMongoClient mongoClient,
@@ -56,22 +62,13 @@ namespace TheGateKeeper.Server.WheelService
             }
         }
 
-        public void SetPendingSpinUser(string username) => Volatile.Write(ref _pendingSpinUser, username);
+        public void SetPendingSpin(string username, IReadOnlyList<string> options) =>
+            Volatile.Write(ref _pendingSpin, new PendingSpin(username, options.ToArray()));
 
-        public string? GetPendingSpinUser() => Volatile.Read(ref _pendingSpinUser);
+        public PendingSpin? GetPendingSpin() => Volatile.Read(ref _pendingSpin);
 
-        public string? TryClaimPendingSpin(string username)
-        {
-            var pending = Volatile.Read(ref _pendingSpinUser);
-            if (pending is null || !string.Equals(pending, username, StringComparison.OrdinalIgnoreCase))
-            {
-                return null;
-            }
-
-            return ReferenceEquals(Interlocked.CompareExchange(ref _pendingSpinUser, null, pending), pending)
-                ? pending
-                : null;
-        }
+        public bool TryClaimPendingSpin(PendingSpin spin) =>
+            ReferenceEquals(Interlocked.CompareExchange(ref _pendingSpin, null, spin), spin);
 
         public async Task NotifySpinResultAsync(string selectedUser, string result)
         {

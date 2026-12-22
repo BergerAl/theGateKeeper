@@ -2,6 +2,7 @@ using System.Security.Claims;
 using TheGateKeeper.Server.AppControl;
 using TheGateKeeper.Server.Authorization;
 using TheGateKeeper.Server.Keycloak;
+using TheGateKeeper.Server.Logging;
 using TheGateKeeper.Server.UserVotes;
 
 namespace TheGateKeeper.Server.Endpoints
@@ -46,12 +47,22 @@ namespace TheGateKeeper.Server.Endpoints
                     .Where(u => u.Enabled)
                     .Select(u => new KeycloakUserDto(u.Username, u.FirstName, u.LastName)));
             }
-            catch (HttpRequestException ex)
+            catch (Exception ex) when (IsKeycloakFailure(ex, cancellationToken))
             {
-                loggerFactory.CreateLogger(nameof(KeycloakEndpoints)).LogError(ex, "Could not read users from Keycloak.");
+                CreateLogger(loggerFactory).KeycloakUsersUnavailable(ex);
                 return Results.Problem("Could not read users from Keycloak.", statusCode: StatusCodes.Status502BadGateway);
             }
         }
+
+        /// <summary>
+        /// Everything that can go wrong talking to Keycloak (network, timeout, status, missing secret, unexpected body)
+        /// becomes a logged 502. Only a request the client aborted itself is left to the framework.
+        /// </summary>
+        private static bool IsKeycloakFailure(Exception ex, CancellationToken requestAborted) =>
+            !(ex is OperationCanceledException && requestAborted.IsCancellationRequested);
+
+        private static ILogger CreateLogger(ILoggerFactory loggerFactory) =>
+            loggerFactory.CreateLogger(typeof(KeycloakEndpoints).FullName!);
 
         /// <summary>
         /// Returns the votes received and cast per user.
@@ -92,19 +103,19 @@ namespace TheGateKeeper.Server.Endpoints
                 return Results.BadRequest(new { message = "You cannot vote for yourself." });
             }
 
-            IReadOnlyList<KeycloakUser> users;
+            // Not the cached list: a user disabled or created a moment ago must count right away.
+            KeycloakUser? target;
             try
             {
-                users = await keycloak.GetUsersAsync(cancellationToken).ConfigureAwait(false);
+                target = await keycloak.FindUserAsync(username, cancellationToken).ConfigureAwait(false);
             }
-            catch (HttpRequestException ex)
+            catch (Exception ex) when (IsKeycloakFailure(ex, cancellationToken))
             {
-                loggerFactory.CreateLogger(nameof(KeycloakEndpoints)).LogError(ex, "Could not read users from Keycloak to validate a vote.");
+                CreateLogger(loggerFactory).VoteTargetUnavailable(username, ex);
                 return Results.Problem("Could not validate the vote.", statusCode: StatusCodes.Status502BadGateway);
             }
 
-            var target = users.FirstOrDefault(u => u.Enabled && string.Equals(u.Username, username, StringComparison.OrdinalIgnoreCase));
-            if (target is null)
+            if (target is null || !target.Enabled)
             {
                 return Results.NotFound(new { message = $"User {username} does not exist." });
             }

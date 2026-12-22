@@ -30,6 +30,9 @@ builder.Configuration.AddJsonFile($"appsettings.{builder.Environment.Environment
     optional: true);
 #endif
 
+// Makes the secrets bindable through IOptions (for example KeycloakAdmin:ClientSecret, Vapid:PrivateKey).
+builder.Configuration.AddSecretFiles();
+
 var logger = new LoggerConfiguration()
     .ReadFrom.Configuration(builder.Configuration)
     .CreateLogger();
@@ -54,6 +57,8 @@ builder.Services.AddOptions<KeycloakAdminConfig>()
     .ValidateDataAnnotations()
     .ValidateOnStart();
 builder.Services.AddSingleton<IKeycloakAdminClient, KeycloakAdminClient>();
+builder.Services.AddOptions<VapidConfig>()
+    .BindConfiguration(VapidConfig.SectionName);
 #if DEBUG
 builder.Services.AddCors(options =>
 {

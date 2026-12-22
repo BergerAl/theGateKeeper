@@ -30,6 +30,8 @@ export interface ViewState {
     frontEndInfo: FrontEndInfoDtoV1[]
     voteStandings: VoteStandingsDtoV1[]
     appConfiguration: AppConfigurationDtoV1
+    /** False until the configuration was read (or failed to load), so "no tabs enabled" is not confused with "not loaded yet". */
+    appConfigurationLoaded: boolean
     gateKeeperInfo: GateKeeperInformationDtoV1
     isDeviceMobile: boolean
     appInfo: GateKeeperAppInfoDtoV1
@@ -46,6 +48,7 @@ export const initialState: ViewState = {
     frontEndInfo: [],
     voteStandings: [],
     appConfiguration: { displayedView: DisplayedView.DefaultPage, votingDisabled: false, votingEndsAt: '', enabledTabs: [], voteBlockCooldownSeconds: 0.5 },
+    appConfigurationLoaded: false,
     gateKeeperInfo: { name: '' },
     isDeviceMobile: false,
     appInfo: { usersOnline: 0 },
@@ -70,6 +73,7 @@ export const viewStateSlice = createSlice({
         },
         updateAppConfig: (state, action: PayloadAction<AppConfigurationDtoV1>) => {
             state.appConfiguration = action.payload
+            state.appConfigurationLoaded = true
         },
         setIsMobileDevice: (state, action: PayloadAction<boolean>) => {
             state.isDeviceMobile = action.payload
@@ -114,12 +118,15 @@ export const viewStateSlice = createSlice({
         });
         builder.addCase(fetchConfiguration.fulfilled, (state, action) => {
             state.appConfiguration = action.payload;
+            state.appConfigurationLoaded = true;
         });
         builder.addCase(fetchConfiguration.rejected, (state, action) => {
             state.appConfiguration = { displayedView: DisplayedView.DefaultPage, votingDisabled: true, votingEndsAt: '', enabledTabs: [], voteBlockCooldownSeconds: 0.5 };
+            state.appConfigurationLoaded = true;
         });
         builder.addCase(updateConfiguration.fulfilled, (state, action) => {
             state.appConfiguration = action.meta.arg.appConfig;
+            state.appConfigurationLoaded = true;
         });
         builder.addCase(updateConfiguration.rejected, (state, action) => {
             state.snackBarState = { text: `Setting state with value ${action.meta.arg} didn't work`, status: SnackBarStatus.Error };

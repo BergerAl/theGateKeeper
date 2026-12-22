@@ -118,27 +118,59 @@ public sealed class WheelServiceTests
         NullLogger<WheelService>.Instance);
 
     [TestMethod]
-    public void TryClaimPendingSpin_ByOtherUser_ReturnsNullAndKeepsPending()
+    public void SetPendingSpin_LaterChangesToTheList_DoNotChangeTheSnapshot()
     {
         var service = CreateService();
-        service.SetPendingSpinUser("bob");
+        var options = new List<string> { "Stream", "Coach" };
 
-        Assert.IsNull(service.TryClaimPendingSpin("alice"));
-        Assert.AreEqual("bob", service.GetPendingSpinUser());
+        service.SetPendingSpin("bob", options);
+        options.Add("Something new");
+
+        CollectionAssert.AreEqual(new[] { "Stream", "Coach" }, service.GetPendingSpin()!.Options.ToArray());
+    }
+
+    [TestMethod]
+    public void TryClaimPendingSpin_AfterWheelWasReopened_Fails()
+    {
+        var service = CreateService();
+        service.SetPendingSpin("bob", ["Stream"]);
+        var first = service.GetPendingSpin()!;
+        service.SetPendingSpin("bob", ["Coach"]);
+
+        Assert.IsFalse(service.TryClaimPendingSpin(first));
+        Assert.IsNotNull(service.GetPendingSpin());
     }
 
     [TestMethod]
     public void TryClaimPendingSpin_ConcurrentClaims_OnlyOneSucceeds()
     {
         var service = CreateService();
-        service.SetPendingSpinUser("bob");
+        service.SetPendingSpin("bob", ["Stream"]);
+        var pending = service.GetPendingSpin()!;
 
         var winners = Enumerable.Range(0, 64)
             .AsParallel()
-            .Select(_ => service.TryClaimPendingSpin("BOB"))
-            .Count(result => result is not null);
+            .Select(_ => service.TryClaimPendingSpin(pending))
+            .Count(claimed => claimed);
 
         Assert.AreEqual(1, winners);
-        Assert.IsNull(service.GetPendingSpinUser());
+        Assert.IsNull(service.GetPendingSpin());
+    }
+}
+
+[TestClass]
+public sealed class UserVoteRepositoryTests
+{
+    [TestMethod]
+    public void VotableFilter_MatchesRecordsWithoutIsBlocked()
+    {
+        var filter = TheGateKeeper.Server.UserVotes.UserVoteRepository.VotableFilter("bob", new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        var registry = MongoDB.Bson.Serialization.BsonSerializer.SerializerRegistry;
+
+        var rendered = filter.Render(new RenderArgs<KeycloakUserVoteDaoV1>(registry.GetSerializer<KeycloakUserVoteDaoV1>(), registry)).ToString();
+
+        // { IsBlocked: false } would skip records written without the field; { $ne: true } matches them.
+        StringAssert.Contains(rendered, "\"IsBlocked\" : { \"$ne\" : true }");
+        StringAssert.Contains(rendered, "\"Username\" : \"bob\"");
     }
 }

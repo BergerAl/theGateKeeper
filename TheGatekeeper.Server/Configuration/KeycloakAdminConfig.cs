@@ -27,5 +27,11 @@ namespace TheGateKeeper.Server.Configuration
         /// </summary>
         [Required]
         public required string ClientId { get; init; }
+
+        /// <summary>
+        /// The secret of <see cref="ClientId"/>, from the secret "keycloak_backend_client_secret".
+        /// Not required at startup, so the rest of the app runs without it; reading users then fails with a clear error.
+        /// </summary>
+        public string ClientSecret { get; init; } = "";
     }
 }

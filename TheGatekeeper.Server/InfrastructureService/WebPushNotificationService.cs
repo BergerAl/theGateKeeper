@@ -1,5 +1,8 @@
+using Microsoft.Extensions.Options;
 using MongoDB.Driver;
+using TheGateKeeper.Server.Configuration;
 using TheGateKeeper.Server.Keycloak;
+using TheGateKeeper.Server.Logging;
 using WebPush;
 
 namespace TheGateKeeper.Server.InfrastructureService
@@ -25,7 +28,7 @@ namespace TheGateKeeper.Server.InfrastructureService
         public WebPushNotificationService(
             IMongoClient mongoClient,
             ILogger<WebPushNotificationService> logger,
-            IConfiguration configuration,
+            IOptions<VapidConfig> vapidOptions,
             IKeycloakAdminClient keycloak)
         {
             _logger = logger;
@@ -33,9 +36,10 @@ namespace TheGateKeeper.Server.InfrastructureService
             var database = mongoClient.GetDatabase("gateKeeper");
             _subscriptions = database.GetCollection<PushSubscriptionDaoV1>("pushSubscriptions");
 
-            _vapidPublicKey = SecretsHelper.GetSecret(configuration, "vapid_public_key").Trim();
-            _vapidPrivateKey = SecretsHelper.GetSecret(configuration, "vapid_private_key").Trim();
-            _vapidSubject = SecretsHelper.GetSecret(configuration, "vapid_subject").Trim();
+            var vapid = vapidOptions.Value;
+            _vapidPublicKey = vapid.PublicKey;
+            _vapidPrivateKey = vapid.PrivateKey;
+            _vapidSubject = vapid.Subject;
         }
 
         public string GetVapidPublicKey() => _vapidPublicKey;
@@ -85,7 +89,7 @@ namespace TheGateKeeper.Server.InfrastructureService
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Failed to fetch enabled Keycloak users — sending to all subscribers.");
+                _logger.PushRecipientsUnavailable(ex);
                 return null;
             }
         }
@@ -119,13 +123,19 @@ namespace TheGateKeeper.Server.InfrastructureService
                                            || ex.StatusCode == System.Net.HttpStatusCode.NotFound)
             {
                 // Subscription is no longer valid — attempt cleanup but don't crash if permissions are missing
-                _logger.LogInformation("Push subscription for user {UserId} expired, removing.", sub.UserId);
-                try { await RemoveSubscriptionAsync(sub.UserId).ConfigureAwait(false); }
-                catch (Exception cleanupEx) { _logger.LogWarning(cleanupEx, "Could not remove expired subscription for user {UserId}.", sub.UserId); }
+                _logger.PushSubscriptionExpired(sub.UserId);
+                try
+                {
+                    await RemoveSubscriptionAsync(sub.UserId).ConfigureAwait(false);
+                }
+                catch (Exception cleanupEx)
+                {
+                    _logger.PushSubscriptionRemovalFailed(sub.UserId, cleanupEx);
+                }
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Failed to send push notification to user {UserId}", sub.UserId);
+                _logger.PushFailed(sub.UserId, ex);
             }
         }
     }

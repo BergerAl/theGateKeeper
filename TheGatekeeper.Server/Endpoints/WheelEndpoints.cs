@@ -76,20 +76,25 @@ namespace TheGateKeeper.Server.Endpoints
                 return Results.BadRequest(new { message = "Result is required." });
             }
 
-            var options = await wheelService.GetOptionsAsync().ConfigureAwait(false);
-            var result = options.FirstOrDefault(o => string.Equals(o, body.Result, StringComparison.Ordinal));
+            var pending = wheelService.GetPendingSpin();
+            if (pending is null || !string.Equals(pending.User, caller, StringComparison.OrdinalIgnoreCase))
+            {
+                return Results.Forbid();
+            }
+
+            // Checked against the options of the moment the wheel was opened, not the current ones.
+            var result = pending.Options.FirstOrDefault(o => string.Equals(o, body.Result, StringComparison.Ordinal));
             if (result is null)
             {
                 return Results.BadRequest(new { message = "Result is not one of the wheel options." });
             }
 
-            var spinner = wheelService.TryClaimPendingSpin(caller);
-            if (spinner is null)
+            if (!wheelService.TryClaimPendingSpin(pending))
             {
                 return Results.Forbid();
             }
 
-            await wheelService.NotifySpinResultAsync(spinner, result).ConfigureAwait(false);
+            await wheelService.NotifySpinResultAsync(pending.User, result).ConfigureAwait(false);
             return Results.Ok();
         }
 
@@ -103,7 +108,8 @@ namespace TheGateKeeper.Server.Endpoints
                 return Results.BadRequest(new { message = "SelectedUser is required." });
             }
 
-            wheelService.SetPendingSpinUser(body.SelectedUser);
+            var options = await wheelService.GetOptionsAsync().ConfigureAwait(false);
+            wheelService.SetPendingSpin(body.SelectedUser, options);
             await hub.Clients.All.SendAsync("OpenWheelFor", body.SelectedUser).ConfigureAwait(false);
             return Results.Ok();
         }

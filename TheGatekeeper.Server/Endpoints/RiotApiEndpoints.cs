@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using TheGateKeeper.Server.Logging;
 using TheGateKeeper.Server.RiotsApiService;
 using TheGateKeeper.Server.VotingService;
 using TheGatekeeper.Contracts;
@@ -53,7 +54,7 @@ namespace TheGateKeeper.Server.Endpoints
             }
             catch (Exception ex)
             {
-                loggerFactory.CreateLogger(nameof(RiotApiEndpoints)).LogError(ex, "Voting for {UserName} failed.", userName);
+                loggerFactory.CreateLogger(typeof(RiotApiEndpoints).FullName!).PlayerVoteFailed(userName, ex);
                 return Results.Problem("Voting failed.");
             }
         }

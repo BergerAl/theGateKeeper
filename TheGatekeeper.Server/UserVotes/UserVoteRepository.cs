@@ -35,11 +35,7 @@ namespace TheGateKeeper.Server.UserVotes
         {
             await EnsureDocumentAsync(target, cancellationToken).ConfigureAwait(false);
 
-            var filter = Builders<KeycloakUserVoteDaoV1>.Filter.And(
-                Builders<KeycloakUserVoteDaoV1>.Filter.Eq(d => d.Username, target),
-                Builders<KeycloakUserVoteDaoV1>.Filter.Or(
-                    Builders<KeycloakUserVoteDaoV1>.Filter.Eq(d => d.IsBlocked, false),
-                    Builders<KeycloakUserVoteDaoV1>.Filter.Lte(d => d.VoteBlockedUntil, utcNow)));
+            var filter = VotableFilter(target, utcNow);
 
             var update = Builders<KeycloakUserVoteDaoV1>.Update
                 .Inc(d => d.VoteCount, 1)
@@ -53,9 +49,12 @@ namespace TheGateKeeper.Server.UserVotes
         public async Task IncrementVotesCastAsync(string voter, CancellationToken cancellationToken)
         {
             var filter = Builders<KeycloakUserVoteDaoV1>.Filter.Eq(d => d.Username, voter);
+            // A voter can get a record before anyone voted for them; give it every field a vote needs.
             var update = Builders<KeycloakUserVoteDaoV1>.Update
                 .Inc(d => d.VotesCast, 1)
-                .SetOnInsert(d => d.Username, voter);
+                .SetOnInsert(d => d.Username, voter)
+                .SetOnInsert(d => d.IsBlocked, false)
+                .SetOnInsert(d => d.VoteBlockedUntil, DateTime.MinValue);
             await _collection.UpdateOneAsync(filter, update, new UpdateOptions { IsUpsert = true }, cancellationToken).ConfigureAwait(false);
         }
 
@@ -67,6 +66,17 @@ namespace TheGateKeeper.Server.UserVotes
                 .Set(d => d.IsBlocked, false);
             await _collection.UpdateManyAsync(_ => true, update, cancellationToken: cancellationToken).ConfigureAwait(false);
         }
+
+        /// <summary>
+        /// Matches the target while it can receive a vote. Uses "not true" rather than "false" because a missing
+        /// IsBlocked field never equals false in MongoDB, and records written by older versions may lack it.
+        /// </summary>
+        internal static FilterDefinition<KeycloakUserVoteDaoV1> VotableFilter(string target, DateTime utcNow) =>
+            Builders<KeycloakUserVoteDaoV1>.Filter.And(
+                Builders<KeycloakUserVoteDaoV1>.Filter.Eq(d => d.Username, target),
+                Builders<KeycloakUserVoteDaoV1>.Filter.Or(
+                    Builders<KeycloakUserVoteDaoV1>.Filter.Ne(d => d.IsBlocked, true),
+                    Builders<KeycloakUserVoteDaoV1>.Filter.Lte(d => d.VoteBlockedUntil, utcNow)));
 
         private Task EnsureDocumentAsync(string username, CancellationToken cancellationToken)
         {
