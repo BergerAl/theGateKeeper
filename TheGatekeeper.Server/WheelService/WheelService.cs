@@ -1,5 +1,6 @@
 using MongoDB.Driver;
 using TheGateKeeper.Server.InfrastructureService;
+using TheGateKeeper.Server.Logging;
 
 namespace TheGateKeeper.Server.WheelService
 {
@@ -80,7 +81,7 @@ namespace TheGateKeeper.Server.WheelService
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Failed to send wheel spin notification.");
+                _logger.WheelNotificationFailed(ex);
             }
         }
     }

@@ -2,11 +2,114 @@ namespace TheGateKeeper.Server.Logging
 {
     /// <summary>
     /// Log messages as <see cref="LoggerMessage.Define(LogLevel, EventId, string)"/> delegates (CA1848).
-    /// Event ID ranges: 1-99 startup, 1000-1099 background worker, 1100-1199 scheduled tasks,
-    /// 1200-1299 Keycloak, 1300-1399 voting, 1400-1499 web push.
+    /// Event ID ranges: 1-99 startup and seeding, 1000-1099 background worker, 1100-1199 scheduled tasks,
+    /// 1200-1299 Keycloak, 1300-1399 voting, 1400-1499 web push, 1500-1599 match watcher,
+    /// 1600-1699 app configuration, 1700-1799 standings and history, 1800-1899 wheel.
     /// </summary>
     internal static class Log
     {
+        // Item seeding 10-19
+        private static readonly Action<ILogger, Exception?> s_itemSeedStarted =
+            LoggerMessage.Define(LogLevel.Information, new EventId(10, nameof(ItemSeedStarted)), "Starting the item seed");
+        private static readonly Action<ILogger, Exception?> s_itemSeedCompleted =
+            LoggerMessage.Define(LogLevel.Information, new EventId(11, nameof(ItemSeedCompleted)), "Item seed completed");
+        private static readonly Action<ILogger, Exception?> s_itemSeedFailed =
+            LoggerMessage.Define(LogLevel.Error, new EventId(12, nameof(ItemSeedFailed)), "Item seed failed");
+        private static readonly Action<ILogger, long, Exception?> s_itemSeedSkipped =
+            LoggerMessage.Define<long>(LogLevel.Information, new EventId(13, nameof(ItemSeedSkipped)), "Items collection already holds {Count} items, skipping the seed");
+        private static readonly Action<ILogger, Exception?> s_noItemsToSeed =
+            LoggerMessage.Define(LogLevel.Warning, new EventId(14, nameof(NoItemsToSeed)), "No items to seed");
+        private static readonly Action<ILogger, int, Exception?> s_itemsSeeded =
+            LoggerMessage.Define<int>(LogLevel.Information, new EventId(15, nameof(ItemsSeeded)), "Seeded {Count} items into the database");
+
+        public static void ItemSeedStarted(this ILogger logger) => s_itemSeedStarted(logger, null);
+        public static void ItemSeedCompleted(this ILogger logger) => s_itemSeedCompleted(logger, null);
+        public static void ItemSeedFailed(this ILogger logger, Exception ex) => s_itemSeedFailed(logger, ex);
+        public static void ItemSeedSkipped(this ILogger logger, long count) => s_itemSeedSkipped(logger, count, null);
+        public static void NoItemsToSeed(this ILogger logger) => s_noItemsToSeed(logger, null);
+        public static void ItemsSeeded(this ILogger logger, int count) => s_itemsSeeded(logger, count, null);
+
+        // Match watcher 1500-1599
+        private static readonly Action<ILogger, Exception?> s_matchWatcherRoundStarted =
+            LoggerMessage.Define(LogLevel.Information, new EventId(1500, nameof(MatchWatcherRoundStarted)), "Match watcher round started");
+        private static readonly Action<ILogger, string, int, Exception?> s_matchIdsRequestRejected =
+            LoggerMessage.Define<string, int>(LogLevel.Error, new EventId(1501, nameof(MatchIdsRequestRejected)), "Fetching the match IDs of {UserName} failed with status {StatusCode}");
+        private static readonly Action<ILogger, string, int, Exception?> s_playerMatchCount =
+            LoggerMessage.Define<string, int>(LogLevel.Information, new EventId(1502, nameof(PlayerMatchCount)), "Player {UserName} has {Count} matches");
+        private static readonly Action<ILogger, string, Exception?> s_playerHasNoMatches =
+            LoggerMessage.Define<string>(LogLevel.Information, new EventId(1503, nameof(PlayerHasNoMatches)), "Player {UserName} has no matches");
+        private static readonly Action<ILogger, string, Exception?> s_playerMatchesFailed =
+            LoggerMessage.Define<string>(LogLevel.Error, new EventId(1504, nameof(PlayerMatchesFailed)), "Processing the matches of {UserName} failed");
+        private static readonly Action<ILogger, Exception?> s_matchWatcherRoundFinished =
+            LoggerMessage.Define(LogLevel.Information, new EventId(1505, nameof(MatchWatcherRoundFinished)), "Match watcher round finished");
+        private static readonly Action<ILogger, Exception?> s_matchWatcherRoundFailed =
+            LoggerMessage.Define(LogLevel.Error, new EventId(1506, nameof(MatchWatcherRoundFailed)), "Match watcher round failed");
+        private static readonly Action<ILogger, string, string, Exception?> s_matchAlreadyStored =
+            LoggerMessage.Define<string, string>(LogLevel.Information, new EventId(1507, nameof(MatchAlreadyStored)), "Match {MatchId} is already the stored last match of {UserName}");
+        private static readonly Action<ILogger, string, int, Exception?> s_matchDetailsRequestRejected =
+            LoggerMessage.Define<string, int>(LogLevel.Error, new EventId(1508, nameof(MatchDetailsRequestRejected)), "Fetching the details of match {MatchId} failed with status {StatusCode}");
+        private static readonly Action<ILogger, string, Exception?> s_matchWithoutParticipants =
+            LoggerMessage.Define<string>(LogLevel.Warning, new EventId(1509, nameof(MatchWithoutParticipants)), "Match {MatchId} has no participant data");
+        private static readonly Action<ILogger, string, int, Exception?> s_shortMatchSkipped =
+            LoggerMessage.Define<string, int>(LogLevel.Information, new EventId(1510, nameof(ShortMatchSkipped)), "Match {MatchId} lasted {DurationSeconds}s, under 5 minutes, skipping");
+        private static readonly Action<ILogger, string, string, Exception?> s_playerNotInMatch =
+            LoggerMessage.Define<string, string>(LogLevel.Warning, new EventId(1511, nameof(PlayerNotInMatch)), "Player {UserName} not found in match {MatchId}");
+        private static readonly Action<ILogger, string, string, string, string, bool, Exception?> s_matchStored =
+            LoggerMessage.Define<string, string, string, string, bool>(LogLevel.Information, new EventId(1512, nameof(MatchStored)),
+                "Stored match {MatchId} of {UserName}: {Champion} {Kda}, win: {Win}");
+        private static readonly Action<ILogger, Exception?> s_discordWebhookMissing =
+            LoggerMessage.Define(LogLevel.Warning, new EventId(1513, nameof(DiscordWebhookMissing)), "Discord webhook URL is not configured");
+        private static readonly Action<ILogger, string, string, Exception?> s_discordNotificationSent =
+            LoggerMessage.Define<string, string>(LogLevel.Information, new EventId(1514, nameof(DiscordNotificationSent)), "Discord {Kind} notification sent for {UserName}");
+        private static readonly Action<ILogger, int, Exception?> s_discordNotificationRejected =
+            LoggerMessage.Define<int>(LogLevel.Warning, new EventId(1515, nameof(DiscordNotificationRejected)), "Discord rejected the notification with status {StatusCode}");
+        private static readonly Action<ILogger, int, Exception?> s_trackedItemMissing =
+            LoggerMessage.Define<int>(LogLevel.Error, new EventId(1516, nameof(TrackedItemMissing)), "Tracked item {ItemId} does not exist in the items collection");
+
+        public static void MatchWatcherRoundStarted(this ILogger logger) => s_matchWatcherRoundStarted(logger, null);
+        public static void MatchIdsRequestRejected(this ILogger logger, string userName, int statusCode) => s_matchIdsRequestRejected(logger, userName, statusCode, null);
+        public static void PlayerMatchCount(this ILogger logger, string userName, int count) => s_playerMatchCount(logger, userName, count, null);
+        public static void PlayerHasNoMatches(this ILogger logger, string userName) => s_playerHasNoMatches(logger, userName, null);
+        public static void PlayerMatchesFailed(this ILogger logger, string userName, Exception ex) => s_playerMatchesFailed(logger, userName, ex);
+        public static void MatchWatcherRoundFinished(this ILogger logger) => s_matchWatcherRoundFinished(logger, null);
+        public static void MatchWatcherRoundFailed(this ILogger logger, Exception ex) => s_matchWatcherRoundFailed(logger, ex);
+        public static void MatchAlreadyStored(this ILogger logger, string matchId, string userName) => s_matchAlreadyStored(logger, matchId, userName, null);
+        public static void MatchDetailsRequestRejected(this ILogger logger, string matchId, int statusCode) => s_matchDetailsRequestRejected(logger, matchId, statusCode, null);
+        public static void MatchWithoutParticipants(this ILogger logger, string matchId) => s_matchWithoutParticipants(logger, matchId, null);
+        public static void ShortMatchSkipped(this ILogger logger, string matchId, int durationSeconds) => s_shortMatchSkipped(logger, matchId, durationSeconds, null);
+        public static void PlayerNotInMatch(this ILogger logger, string userName, string matchId) => s_playerNotInMatch(logger, userName, matchId, null);
+        public static void MatchStored(this ILogger logger, string matchId, string userName, string champion, string kda, bool win) => s_matchStored(logger, matchId, userName, champion, kda, win, null);
+        public static void DiscordWebhookMissing(this ILogger logger) => s_discordWebhookMissing(logger, null);
+        public static void DiscordNotificationSent(this ILogger logger, string kind, string userName) => s_discordNotificationSent(logger, kind, userName, null);
+        public static void DiscordNotificationRejected(this ILogger logger, int statusCode) => s_discordNotificationRejected(logger, statusCode, null);
+        public static void TrackedItemMissing(this ILogger logger, int itemId) => s_trackedItemMissing(logger, itemId, null);
+
+        // App configuration 1600-1699
+        private static readonly Action<ILogger, Exception?> s_configurationUpdated =
+            LoggerMessage.Define(LogLevel.Debug, new EventId(1600, nameof(ConfigurationUpdated)), "App configuration updated");
+
+        public static void ConfigurationUpdated(this ILogger logger) => s_configurationUpdated(logger, null);
+
+        // Standings and history 1700-1799
+        private static readonly Action<ILogger, Exception?> s_ranksReadFailed =
+            LoggerMessage.Define(LogLevel.Error, new EventId(1700, nameof(RanksReadFailed)), "Reading the players for the standings failed");
+        private static readonly Action<ILogger, string, Exception?> s_noHistoryFound =
+            LoggerMessage.Define<string>(LogLevel.Warning, new EventId(1701, nameof(NoHistoryFound)), "No rank history found for {UserName}");
+        private static readonly Action<ILogger, string, Exception?> s_noSoloQueueEntry =
+            LoggerMessage.Define<string>(LogLevel.Information, new EventId(1702, nameof(NoSoloQueueEntry)), "No RANKED_SOLO_5x5 entry found for {UserName}");
+        private static readonly Action<ILogger, Exception?> s_standingsMappingFailed =
+            LoggerMessage.Define(LogLevel.Error, new EventId(1703, nameof(StandingsMappingFailed)), "Mapping the players to standings failed");
+
+        public static void RanksReadFailed(this ILogger logger, Exception ex) => s_ranksReadFailed(logger, ex);
+        public static void NoHistoryFound(this ILogger logger, string userName) => s_noHistoryFound(logger, userName, null);
+        public static void NoSoloQueueEntry(this ILogger logger, string userName) => s_noSoloQueueEntry(logger, userName, null);
+        public static void StandingsMappingFailed(this ILogger logger, Exception ex) => s_standingsMappingFailed(logger, ex);
+
+        // Wheel 1800-1899
+        private static readonly Action<ILogger, Exception?> s_wheelNotificationFailed =
+            LoggerMessage.Define(LogLevel.Error, new EventId(1800, nameof(WheelNotificationFailed)), "Sending the wheel spin notification failed");
+
+        public static void WheelNotificationFailed(this ILogger logger, Exception ex) => s_wheelNotificationFailed(logger, ex);
         // Startup 1-99
         private static readonly Action<ILogger, Exception?> s_startupStarted =
             LoggerMessage.Define(LogLevel.Information, new EventId(1, nameof(StartupStarted)), "Starting startup task");
@@ -132,7 +235,11 @@ namespace TheGateKeeper.Server.Logging
         private static readonly Action<ILogger, string, Exception?> s_playerVoteFailed =
             LoggerMessage.Define<string>(LogLevel.Error, new EventId(1300, nameof(PlayerVoteFailed)), "Voting for player {UserName} failed");
 
+        private static readonly Action<ILogger, Exception?> s_voteStandingsFailed =
+            LoggerMessage.Define(LogLevel.Error, new EventId(1301, nameof(VoteStandingsFailed)), "Reading the vote standings failed");
+
         public static void PlayerVoteFailed(this ILogger logger, string userName, Exception ex) => s_playerVoteFailed(logger, userName, ex);
+        public static void VoteStandingsFailed(this ILogger logger, Exception ex) => s_voteStandingsFailed(logger, ex);
 
         // Web push 1400-1499
         private static readonly Action<ILogger, Exception?> s_pushRecipientsUnavailable =

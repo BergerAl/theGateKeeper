@@ -1,5 +1,6 @@
-﻿using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging;
 using MongoDB.Driver;
+using TheGateKeeper.Server.Logging;
 using TheGatekeeper.Contracts;
 
 namespace TheGateKeeper.Server
@@ -49,7 +50,7 @@ namespace TheGateKeeper.Server
                     var element = player.LeagueEntries.Where(x => x.queueType == "RANKED_SOLO_5x5")?.FirstOrDefault();
                     if (element == null)
                     {
-                        logger.LogInformation($"No RANKED_SOLO_5x5 entry found for player {player.UserName}");
+                        logger.NoSoloQueueEntry(player.UserName);
                         var defaultFrontEndInfo = new FrontEndInfoDtoV1()
                         {
                             leaguePoints = 0,
@@ -77,7 +78,7 @@ namespace TheGateKeeper.Server
             }
             catch (Exception ex)
             {
-                logger.LogError($"Error in PlayerToFrontEndInfo: {ex.Message}. StackTrace: {ex.StackTrace}");
+                logger.StandingsMappingFailed(ex);
                 return new List<FrontEndInfoDtoV1>();
             }
 

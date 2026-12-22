@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.SignalR;
 using MongoDB.Driver;
 using TheGateKeeper.Server.InfrastructureService;
+using TheGateKeeper.Server.Logging;
 using TheGatekeeper.Contracts;
 
 namespace TheGateKeeper.Server.AppControl
@@ -60,7 +61,7 @@ namespace TheGateKeeper.Server.AppControl
                     .Set(doc => doc.VoteBlockCooldownSeconds, appConfigurationDto.VoteBlockCooldownSeconds)
                     .Set(doc => doc.EnabledTabs, appConfigurationDto.EnabledTabs);
                 await _appConfiguration.UpdateOneAsync(emptyFilter, update);
-                _logger.LogDebug($"Updated app configuration.");
+                _logger.ConfigurationUpdated();
 
                 // Notify subscribers when voting state changes
                 if (existingConfig.VotingDisabled && !appConfigurationDto.VotingDisabled)
@@ -74,7 +75,7 @@ namespace TheGateKeeper.Server.AppControl
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError($"Error sending messages to frontend on UpdateConfigurationAsync: {ex.Message}");
+                    _logger.SendingConfigurationFailed(ex);
                 }
 
             }

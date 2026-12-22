@@ -1,11 +1,14 @@
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.Options;
 using MongoDB.Driver;
+using TheGateKeeper.Server.Configuration;
+using TheGateKeeper.Server.Logging;
 using TheGateKeeper.Server.RiotsApiService;
 using TheGatekeeper.Contracts;
 
 namespace TheGateKeeper.Server.BackgroundWorker
 {
-    public class MatchWatcherService(ILogger<MatchWatcherService> logger, IMongoClient client, IHttpClientFactory httpClientFactory, IHubContext<EventHub> eventHub, DtoMapper mapper, IRiotApi riotApi, IConfiguration configuration) : BackgroundService
+    internal sealed class MatchWatcherService(ILogger<MatchWatcherService> logger, IMongoClient client, IHttpClientFactory httpClientFactory, IHubContext<EventHub> eventHub, DtoMapper mapper, IRiotApi riotApi, IOptions<DiscordConfig> discordOptions) : BackgroundService
     {
         private readonly IMongoCollection<PlayerDaoV1> _playersCollection = client.GetDatabase("gateKeeper")
                            .GetCollection<PlayerDaoV1>("players");
@@ -31,7 +34,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
             {
                 try
                 {
-                    _logger.LogInformation($"MatchWatcherService started process");
+                    _logger.MatchWatcherRoundStarted();
 
                     var players = await _playersCollection.Find(_ => true).ToListAsync(stoppingToken);
                     
@@ -42,7 +45,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
                             var puuid = player.Account.puuid;
                             if (string.IsNullOrEmpty(puuid))
                             {
-                                _logger.LogWarning($"Player {player.UserName} has no puuid, skipping");
+                                _logger.PlayerWithoutPuuid(player.UserName);
                                 continue;
                             }
 
@@ -51,7 +54,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
                             
                             if (!response.IsSuccessStatusCode)
                             {
-                                _logger.LogError($"Failed to fetch match IDs for {player.UserName}. Status: {response.StatusCode}");
+                                _logger.MatchIdsRequestRejected(player.UserName, (int)response.StatusCode);
                                 continue;
                             }
 
@@ -59,7 +62,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
                             
                             if (matchIds != null && matchIds.Length > 0)
                             {
-                                _logger.LogInformation($"Player {player.UserName} ({puuid}) has {matchIds.Length} matches");
+                                _logger.PlayerMatchCount(player.UserName, matchIds.Length);
                                 
                                 // Process only the first match for now
                                 var matchId = matchIds[0];
@@ -67,26 +70,26 @@ namespace TheGateKeeper.Server.BackgroundWorker
                             }
                             else
                             {
-                                _logger.LogInformation($"Player {player.UserName} has no matches found");
+                                _logger.PlayerHasNoMatches(player.UserName);
                             }
                         }
                         catch (Exception ex)
                         {
-                            _logger.LogError($"Error processing player {player.UserName}: {ex.Message}");
+                            _logger.PlayerMatchesFailed(player.UserName, ex);
                         }
                     }
 
-                    _logger.LogInformation($"MatchWatcherService finished process successfully");
+                    _logger.MatchWatcherRoundFinished();
                     
                 }
                 catch (OperationCanceledException)
                 {
-                    _logger.LogInformation("MatchWatcherService is shutting down");
+                    _logger.ServiceShuttingDown(nameof(MatchWatcherService));
                     break;
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError($"Error during MatchWatcherService: {ex.Message}");
+                    _logger.MatchWatcherRoundFailed(ex);
                 }
                 
                 try
@@ -95,7 +98,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
                 }
                 catch (OperationCanceledException)
                 {
-                    _logger.LogInformation("MatchWatcherService is shutting down");
+                    _logger.ServiceShuttingDown(nameof(MatchWatcherService));
                     break;
                 }
             }
@@ -108,7 +111,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
                 // Check if this match is already the stored last match
                 if (player.StoredLastMatch?.MatchId == matchId)
                 {
-                    _logger.LogInformation($"Match {matchId} is already the stored last match for player {player.UserName}");
+                    _logger.MatchAlreadyStored(matchId, player.UserName);
                     return;
                 }
 
@@ -117,7 +120,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
 
                 if (!matchResponse.IsSuccessStatusCode)
                 {
-                    _logger.LogError($"Failed to fetch match details for {matchId}. Status: {matchResponse.StatusCode}");
+                    _logger.MatchDetailsRequestRejected(matchId, (int)matchResponse.StatusCode);
                     return;
                 }
 
@@ -125,14 +128,14 @@ namespace TheGateKeeper.Server.BackgroundWorker
 
                 if (matchData?.Info?.Participants == null)
                 {
-                    _logger.LogWarning($"Match {matchId} has no participant data");
+                    _logger.MatchWithoutParticipants(matchId);
                     return;
                 }
 
                 // Skip games shorter than 5 minutes (300 seconds)
                 if (matchData.Info.GameDuration < 300)
                 {
-                    _logger.LogInformation($"Match {matchId} duration ({matchData.Info.GameDuration}s) is below 5 minutes, skipping");
+                    _logger.ShortMatchSkipped(matchId, matchData.Info.GameDuration);
                     return;
                 }
 
@@ -141,7 +144,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
 
                 if (participant == null)
                 {
-                    _logger.LogWarning($"Player {player.UserName} not found in match {matchId}");
+                    _logger.PlayerNotInMatch(player.UserName, matchId);
                     return;
                 }
 
@@ -195,11 +198,11 @@ namespace TheGateKeeper.Server.BackgroundWorker
                 var kda = participant.Deaths == 0 ? participant.Kills + participant.Assists : (double)(participant.Kills + participant.Assists) / participant.Deaths;
                 await SendDiscordNotificationAsync(player.UserName, participant, matchData.Info.GameMode, kda, stoppingToken);
                 
-                _logger.LogInformation($"Successfully stored match {matchId} for player {player.UserName} - {participant.ChampionName} ({participant.Kills}/{participant.Deaths}/{participant.Assists}) {(participant.Win ? "WIN" : "LOSS")})");
+                _logger.MatchStored(matchId, player.UserName, participant.ChampionName, $"{participant.Kills}/{participant.Deaths}/{participant.Assists}", participant.Win);
             }
             catch (Exception ex)
             {
-                _logger.LogError($"Error processing match for player {player.UserName}: {ex.Message}");
+                _logger.PlayerMatchesFailed(player.UserName, ex);
             }
         }
 
@@ -210,12 +213,11 @@ namespace TheGateKeeper.Server.BackgroundWorker
 #endif
             try
             {
-                var webhookUrl = SecretsHelper.GetSecret(configuration, "discordWebhook");
-                webhookUrl = webhookUrl.Trim();
+                var webhookUrl = discordOptions.Value.Webhook;
 
                 if (string.IsNullOrEmpty(webhookUrl))
                 {
-                    _logger.LogWarning("Discord webhook URL not configured");
+                    _logger.DiscordWebhookMissing();
                     return;
                 }
 
@@ -231,7 +233,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
                     };
 
                     await _discordClient.PostAsJsonAsync(webhookUrl, swiftplayMessage, stoppingToken);
-                    _logger.LogInformation($"Discord Swiftplay shame notification sent for {playerName}");
+                    _logger.DiscordNotificationSent("Swiftplay", playerName);
                 }
 
                 // Only send notification for exceptional performance (high or low)
@@ -247,7 +249,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
 
                 if (string.IsNullOrEmpty(webhookUrl))
                 {
-                    _logger.LogWarning("Discord webhook URL not configured");
+                    _logger.DiscordWebhookMissing();
                     return;
                 }
 
@@ -276,16 +278,16 @@ namespace TheGateKeeper.Server.BackgroundWorker
                 
                 if (response.IsSuccessStatusCode)
                 {
-                    _logger.LogInformation($"Discord notification sent for {playerName} ({(isPraise ? "praise" : "criticism")})");
+                    _logger.DiscordNotificationSent(isPraise ? "praise" : "criticism", playerName);
                 }
                 else
                 {
-                    _logger.LogWarning($"Failed to send Discord notification. Status: {response.StatusCode}");
+                    _logger.DiscordNotificationRejected((int)response.StatusCode);
                 }
             }
             catch (Exception ex)
             {
-                _logger.LogError($"Error sending Discord notification: {ex.Message}");
+                _logger.DiscordMessageFailed(ex);
             }
         }
 
@@ -299,7 +301,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
             {
                 if (!existingIds.Contains(itemId))
                 {
-                    _logger.LogError("Tracked item {ItemId} does not exist in the items collection", itemId);
+                    _logger.TrackedItemMissing(itemId);
                 }
             }
         }

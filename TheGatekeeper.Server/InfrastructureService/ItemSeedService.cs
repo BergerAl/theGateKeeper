@@ -1,4 +1,5 @@
 using MongoDB.Driver;
+using TheGateKeeper.Server.Logging;
 
 namespace TheGateKeeper.Server.InfrastructureService
 {
@@ -15,15 +16,15 @@ namespace TheGateKeeper.Server.InfrastructureService
 
         public async Task StartAsync(CancellationToken cancellationToken)
         {
-            _logger.LogInformation("ItemSeedService: Starting item seed...");
+            _logger.ItemSeedStarted();
             try
             {
                 await SeedItems(cancellationToken);
-                _logger.LogInformation("ItemSeedService: Item seed completed successfully");
+                _logger.ItemSeedCompleted();
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "ItemSeedService: Item seed failed");
+                _logger.ItemSeedFailed(ex);
             }
         }
 
@@ -36,19 +37,19 @@ namespace TheGateKeeper.Server.InfrastructureService
 
             if (existingCount > 0)
             {
-                _logger.LogInformation("ItemSeedService: Items collection already populated ({Count} items). Skipping seed.", existingCount);
+                _logger.ItemSeedSkipped(existingCount);
                 return;
             }
 
             var items = GetAllItems();
             if (items.Count == 0)
             {
-                _logger.LogWarning("ItemSeedService: No items to seed.");
+                _logger.NoItemsToSeed();
                 return;
             }
 
             await collection.InsertManyAsync(items, cancellationToken: cancellationToken);
-            _logger.LogInformation("ItemSeedService: Seeded {Count} items into the database.", items.Count);
+            _logger.ItemsSeeded(items.Count);
         }
 
         private static List<ItemDaoV1> GetAllItems()

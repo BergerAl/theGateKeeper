@@ -1,4 +1,5 @@
 ﻿using MongoDB.Driver;
+using TheGateKeeper.Server.Logging;
 using TheGatekeeper.Contracts;
 
 namespace TheGateKeeper.Server.RiotsApiService
@@ -8,15 +9,12 @@ namespace TheGateKeeper.Server.RiotsApiService
         private readonly ILogger _logger;
         private readonly IMongoCollection<PlayerDaoV1> _collection;
         private readonly IMongoCollection<RankTimeLineEntryDaoV1> _rankTimeLineCollection;
-        private readonly string _apiKey;
         private readonly DtoMapper _mapper;
 
-        public RiotApi(IMongoClient mongoClient, ILogger<RiotApi> logger, IConfiguration configuration, DtoMapper mapper) {
+        public RiotApi(IMongoClient mongoClient, ILogger<RiotApi> logger, DtoMapper mapper) {
             var database = mongoClient.GetDatabase("gateKeeper");
             _collection = database.GetCollection<PlayerDaoV1>("players");
             _rankTimeLineCollection = database.GetCollection<RankTimeLineEntryDaoV1>("ranktimeline");
-            // The key is read once at startup. To rotate it, replace the api_key secret and restart the container.
-            _apiKey = SecretsHelper.GetSecret(configuration, "api_key").Trim();
             _logger = logger;
             _mapper = mapper;
         }
@@ -30,14 +28,9 @@ namespace TheGateKeeper.Server.RiotsApiService
             }
             catch (Exception e)
             {
-                _logger.LogError($"Error during fetching of users. Exception {e}");
+                _logger.RanksReadFailed(e);
                 return [new FrontEndInfoDtoV1()];
             }
-        }
-
-        public string GetCurrentApiKey()
-        {
-            return _apiKey;
         }
 
         public async Task<RankTimeLineEntryDaoV1> GetHistory(string userName)
@@ -50,7 +43,7 @@ namespace TheGateKeeper.Server.RiotsApiService
             }
             catch (Exception)
             {
-                _logger.LogWarning($"No history found for user {userName}");
+                _logger.NoHistoryFound(userName);
                 return new RankTimeLineEntryDaoV1();
 
             }

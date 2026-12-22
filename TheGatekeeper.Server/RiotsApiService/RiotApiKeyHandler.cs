@@ -1,9 +1,12 @@
+using Microsoft.Extensions.Options;
+using TheGateKeeper.Server.Configuration;
+
 namespace TheGateKeeper.Server.RiotsApiService
 {
     /// <summary>
     /// Sends the Riot API key in the X-Riot-Token header, so it never appears in a URL or a request log.
     /// </summary>
-    internal sealed class RiotApiKeyHandler(IRiotApi riotApi) : DelegatingHandler
+    internal sealed class RiotApiKeyHandler(IOptions<RiotConfig> options) : DelegatingHandler
     {
         /// <summary>
         /// Name of the HttpClient that talks to the Riot API.
@@ -17,7 +20,7 @@ namespace TheGateKeeper.Server.RiotsApiService
             if (request.RequestUri is { Scheme: "https" } uri
                 && uri.Host.EndsWith(".api.riotgames.com", StringComparison.OrdinalIgnoreCase))
             {
-                request.Headers.Add("X-Riot-Token", riotApi.GetCurrentApiKey());
+                request.Headers.Add("X-Riot-Token", options.Value.ApiKey);
             }
             return base.SendAsync(request, cancellationToken);
         }

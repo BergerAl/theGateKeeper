@@ -1,6 +1,8 @@
+using Microsoft.Extensions.Options;
 using MongoDB.Driver;
 using System.Text;
 using System.Text.Json;
+using TheGateKeeper.Server.Configuration;
 using TheGateKeeper.Server.InfrastructureService;
 using TheGateKeeper.Server.Logging;
 using TheGateKeeper.Server.RiotsApiService;
@@ -8,7 +10,7 @@ using TheGatekeeper.Contracts;
 
 namespace TheGateKeeper.Server.BackgroundWorker
 {
-    public class BackgroundWorker : BackgroundService
+    internal sealed class BackgroundWorker : BackgroundService
     {
         private readonly ILogger<BackgroundWorker> _logger;
         private readonly IMongoCollection<PlayerDaoV1> _playersCollection;
@@ -26,7 +28,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
         private readonly DtoMapper _mapper;
         private readonly IWebPushNotificationService _pushService;
         
-        public BackgroundWorker(ILogger<BackgroundWorker> logger, IMongoClient mongoClient, IHttpClientFactory httpClientFactory, IConfiguration configuration, IRiotApi riotApi, DtoMapper mapper, IWebPushNotificationService pushService)
+        public BackgroundWorker(ILogger<BackgroundWorker> logger, IMongoClient mongoClient, IHttpClientFactory httpClientFactory, IOptions<DiscordConfig> discordOptions, IRiotApi riotApi, DtoMapper mapper, IWebPushNotificationService pushService)
         {
             _logger = logger;
             _mapper = mapper;
@@ -38,7 +40,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
             _gateKeeperCollection = database.GetCollection<GateKeeperInformationDaoV1>("gateKeeperInfo");
             _historyCollection = database.GetCollection<RankTimeLineEntryDaoV1>("ranktimeline");
             _riotApi = riotApi;
-            _webhookUrl = SecretsHelper.GetSecret(configuration, "discordWebhook");
+            _webhookUrl = discordOptions.Value.Webhook;
             _pushService = pushService;
         }
 

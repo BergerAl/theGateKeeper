@@ -1,6 +1,7 @@
 using Mcrio.Configuration.Provider.Docker.Secrets;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Options;
 using MongoDB.Driver;
 using Serilog;
 using System.Text.Json.Serialization;
@@ -59,6 +60,12 @@ builder.Services.AddOptions<KeycloakAdminConfig>()
 builder.Services.AddSingleton<IKeycloakAdminClient, KeycloakAdminClient>();
 builder.Services.AddOptions<VapidConfig>()
     .BindConfiguration(VapidConfig.SectionName);
+builder.Services.AddOptions<RiotConfig>()
+    .BindConfiguration(RiotConfig.SectionName);
+builder.Services.AddOptions<DiscordConfig>()
+    .BindConfiguration(DiscordConfig.SectionName);
+builder.Services.AddOptions<MongoDbConfig>()
+    .BindConfiguration(MongoDbConfig.SectionName);
 #if DEBUG
 builder.Services.AddCors(options =>
 {
@@ -74,10 +81,8 @@ builder.Services.AddCors(options =>
 #endif
 builder.Services.AddSingleton<IMongoClient>(sp =>
 {
-    var connectionString = SecretsHelper.GetSecret(builder.Configuration, "mongoDbConnectionString");
-    var user = SecretsHelper.GetSecret(builder.Configuration, "mongoDbUser");
-    var password = SecretsHelper.GetSecret(builder.Configuration, "mongoDbPassword");
-    var connectionUri = $"mongodb+srv://{user}:{password}@{connectionString}";
+    var mongo = sp.GetRequiredService<IOptions<MongoDbConfig>>().Value;
+    var connectionUri = $"mongodb+srv://{mongo.User}:{mongo.Password}@{mongo.ConnectionString}";
     var settings = MongoClientSettings.FromConnectionString(connectionUri);
     // Set the ServerApi field of the settings object to set the version of the Stable API on the client
     settings.ServerApi = new ServerApi(ServerApiVersion.V1);

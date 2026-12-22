@@ -1,6 +1,7 @@
-﻿using MongoDB.Bson;
+using MongoDB.Bson;
 using MongoDB.Driver;
 using TheGateKeeper.Server.AppControl;
+using TheGateKeeper.Server.Logging;
 using TheGatekeeper.Contracts;
 
 namespace TheGateKeeper.Server.VotingService
@@ -39,7 +40,7 @@ namespace TheGateKeeper.Server.VotingService
             }
             catch (Exception e)
             {
-                _logger.LogError(e, "Couldn't get current standings");
+                _logger.VoteStandingsFailed(e);
                 return [];
             }
         }
