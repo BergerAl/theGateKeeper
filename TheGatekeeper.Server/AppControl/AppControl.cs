@@ -40,8 +40,10 @@ namespace TheGateKeeper.Server.AppControl
 
         public async Task<GateKeeperInformationDtoV1> GetGateKeeperInformation()
         {
-            var gateKeeperInfo = await _gateKeeperCollection.Find(_ => true).FirstAsync();
-            return _mapper.ToDto(gateKeeperInfo);
+            var gateKeeperInfo = await _gateKeeperCollection.Find(_ => true).FirstOrDefaultAsync().ConfigureAwait(false);
+            return gateKeeperInfo is null
+                ? new GateKeeperInformationDtoV1()
+                : _mapper.ToDto(gateKeeperInfo);
         }
 
         public async Task UpdateConfigurationAsync(AppConfigurationDtoV1 appConfigurationDto)

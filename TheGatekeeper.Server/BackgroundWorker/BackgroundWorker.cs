@@ -51,61 +51,23 @@ namespace TheGateKeeper.Server.BackgroundWorker
                     foreach (var item in CurrentPlayerList.ConstUserList())
                     {
                         var filter = Builders<PlayerDaoV1>.Filter.Where(u => u.UserName == item.Name && u.Tag == item.Tag);
-                        if(_playersCollection.CountDocuments(filter) == 0)
+                        if (await _playersCollection.CountDocumentsAsync(filter, cancellationToken: stoppingToken) == 0)
                         {
-                            _logger.LogDebug($"Adding new player to database {item.Name} #{item.Tag}");
+                            _logger.LogDebug("Adding new player to database {UserName} #{Tag}", item.Name, item.Tag);
                             await AddNewDataBaseEntry(item.Name, item.Tag, stoppingToken);
                         }
                     }
-                    var players = await _playersCollection.Find(_ => true).ToListAsync();
+                    var players = await _playersCollection.Find(_ => true).ToListAsync(stoppingToken);
                     foreach (var player in players)
                     {
-                        var leagueEntries = await GetLeagueEntryListDto(player.Summoner.puuid, stoppingToken);
-                        if (leagueEntries.Count > 0 && leagueEntries.Except(player.LeagueEntries).Count() > 0)
+                        // One failing player must not stop the update of all following players.
+                        try
                         {
-                            _logger.LogDebug($"Updating entries for {player.UserName}");
-                            var filter = Builders<PlayerDaoV1>.Filter.Where(u => u.UserName == player.UserName && u.Tag == player.Tag);
-                            var update = Builders<PlayerDaoV1>.Update.Set(m => m.LeagueEntries, leagueEntries);
-                            _playersCollection.UpdateOne(filter, update);
+                            await UpdatePlayerAsync(player, stoppingToken);
                         }
-                        if (leagueEntries.Count > 0)
+                        catch (Exception ex) when (ex is not OperationCanceledException)
                         {
-                            _logger.LogDebug($"Updating rank time line entries for {player.UserName}");
-                            var historyFilter = Builders<RankTimeLineEntryDaoV1>.Filter.Where(u => u.UserName == player.UserName);
-                            var historyEntry = await _historyCollection.Find(historyFilter).FirstOrDefaultAsync();
-                            var currentTier = leagueEntries.Where(x => x.queueType == "RANKED_SOLO_5x5").First().tier;
-                            var currentRank = leagueEntries.Where(x => x.queueType == "RANKED_SOLO_5x5").First().rank;
-                            var currentLeaguePoints = leagueEntries.Where(x => x.queueType == "RANKED_SOLO_5x5").First().leaguePoints;
-
-                            var rankTimeLine = new RankTimeLineDaoV1()
-                            {
-                                DateTime = DateTime.UtcNow,
-                                CombinedPoints = GetCombinedPoints(currentTier, currentRank, currentLeaguePoints),
-                            };
-
-                            if (historyEntry == null)
-                            {
-                                // Insert new entry if not exists
-                                var newEntry = new RankTimeLineEntryDaoV1
-                                {
-                                    UserName = player.UserName,
-                                    RankTimeLine = [rankTimeLine]
-                                };
-                                await _historyCollection.InsertOneAsync(newEntry);
-                            }
-                            else
-                            {
-                                var lastEntry = historyEntry.RankTimeLine.Last();
-
-                                if (lastEntry.CombinedPoints != GetCombinedPoints(currentTier, currentRank, currentLeaguePoints) || lastEntry.DateTime.Date != DateTime.UtcNow.Date)
-                                {
-                                    // Update existing entry
-                                    var historyUpdate = Builders<RankTimeLineEntryDaoV1>.Update.AddToSet(
-                                        entry => entry.RankTimeLine, rankTimeLine
-                                    );
-                                    _historyCollection.UpdateOne(historyFilter, historyUpdate);
-                                }
-                            }
+                            _logger.LogError(ex, "Updating player {UserName} failed", player.UserName);
                         }
                     }
                     await NotifyDiscordGateKeeperPlaying(stoppingToken);
@@ -148,11 +110,73 @@ namespace TheGateKeeper.Server.BackgroundWorker
             }
         }
 
+        private async Task UpdatePlayerAsync(PlayerDaoV1 player, CancellationToken stoppingToken)
+        {
+            var puuid = player.Summoner?.puuid ?? player.Account?.puuid;
+            if (string.IsNullOrWhiteSpace(puuid))
+            {
+                _logger.LogWarning("Player {UserName} has no puuid, skipping", player.UserName);
+                return;
+            }
+
+            var leagueEntries = await GetLeagueEntryListDto(puuid, stoppingToken);
+            if (leagueEntries.Count == 0)
+            {
+                return;
+            }
+
+            _logger.LogDebug("Updating entries for {UserName}", player.UserName);
+            var filter = Builders<PlayerDaoV1>.Filter.Where(u => u.UserName == player.UserName && u.Tag == player.Tag);
+            var update = Builders<PlayerDaoV1>.Update.Set(m => m.LeagueEntries, leagueEntries);
+            await _playersCollection.UpdateOneAsync(filter, update, cancellationToken: stoppingToken);
+
+            // The rank time line only tracks solo queue; players with only flex games have none.
+            var soloQueue = leagueEntries.FirstOrDefault(x => x.queueType == "RANKED_SOLO_5x5");
+            if (soloQueue is null)
+            {
+                return;
+            }
+
+            var combinedPoints = GetCombinedPoints(soloQueue.tier, soloQueue.rank, soloQueue.leaguePoints);
+            var rankTimeLine = new RankTimeLineDaoV1()
+            {
+                DateTime = DateTime.UtcNow,
+                CombinedPoints = combinedPoints,
+            };
+
+            var historyFilter = Builders<RankTimeLineEntryDaoV1>.Filter.Where(u => u.UserName == player.UserName);
+            var historyEntry = await _historyCollection.Find(historyFilter).FirstOrDefaultAsync(stoppingToken);
+            if (historyEntry == null)
+            {
+                await _historyCollection.InsertOneAsync(new RankTimeLineEntryDaoV1
+                {
+                    UserName = player.UserName,
+                    RankTimeLine = [rankTimeLine]
+                }, cancellationToken: stoppingToken);
+                return;
+            }
+
+            var lastEntry = historyEntry.RankTimeLine.LastOrDefault();
+            if (lastEntry is null || lastEntry.CombinedPoints != combinedPoints || lastEntry.DateTime.Date != DateTime.UtcNow.Date)
+            {
+                _logger.LogDebug("Updating rank time line entries for {UserName}", player.UserName);
+                var historyUpdate = Builders<RankTimeLineEntryDaoV1>.Update.AddToSet(entry => entry.RankTimeLine, rankTimeLine);
+                await _historyCollection.UpdateOneAsync(historyFilter, historyUpdate, cancellationToken: stoppingToken);
+            }
+        }
+
         private async Task AddNewDataBaseEntry(string userName, string tag, CancellationToken stoppingToken)
         {
             var accountDto = await GetAccountDto(userName, tag, stoppingToken);
+            if (string.IsNullOrWhiteSpace(accountDto.puuid))
+            {
+                // Retried in the next round instead of storing a player without an account.
+                _logger.LogWarning("Riot account {UserName} #{Tag} not found, not adding the player", userName, tag);
+                return;
+            }
             var summonerDto = await GetSummonerDto(accountDto.puuid, stoppingToken);
-            var LeagueEntryList = await GetLeagueEntryListDto(summonerDto.id, stoppingToken);
+            // The league endpoint is keyed by puuid; the summoner id is deprecated by Riot.
+            var LeagueEntryList = await GetLeagueEntryListDto(accountDto.puuid, stoppingToken);
             await _playersCollection.InsertOneAsync(new PlayerDaoV1() { 
                 UserName = userName, 
                 Tag = tag, 
@@ -186,7 +210,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
         {
             try
             {
-                var url = $"{riotIdByNameAndTag}{userName}/{tag}";
+                var url = $"{riotIdByNameAndTag}{Uri.EscapeDataString(userName)}/{Uri.EscapeDataString(tag)}";
                 var response = await _httpClient.GetAsync(url, stoppingToken);
                 if (!response.IsSuccessStatusCode)
                 {
@@ -342,8 +366,18 @@ namespace TheGateKeeper.Server.BackgroundWorker
             try
             {
                 var emptyFilter = Builders<GateKeeperInformationDaoV1>.Filter.Empty;
-                var gateKeeperInfo = await _gateKeeperCollection.Find(_ => true).FirstAsync();
-                var gateKeeper = _playersCollection.Find(x => x.UserName.Equals(gateKeeperInfo.Name)).First();
+                var gateKeeperInfo = await _gateKeeperCollection.Find(_ => true).FirstOrDefaultAsync(stoppingToken);
+                if (gateKeeperInfo is null || string.IsNullOrWhiteSpace(gateKeeperInfo.Name))
+                {
+                    // No gatekeeper chosen yet.
+                    return;
+                }
+                var gateKeeper = await _playersCollection.Find(x => x.UserName == gateKeeperInfo.Name).FirstOrDefaultAsync(stoppingToken);
+                if (string.IsNullOrWhiteSpace(gateKeeper?.Account?.puuid))
+                {
+                    _logger.LogWarning("Gatekeeper {Name} is not a known player", gateKeeperInfo.Name);
+                    return;
+                }
                 var url = $"{riotSpectatorId}{gateKeeper.Account.puuid}";
                 var response = await _httpClient.GetAsync(url, stoppingToken);
                 if (!response.IsSuccessStatusCode)
@@ -372,10 +406,10 @@ namespace TheGateKeeper.Server.BackgroundWorker
 
                 await _discordClient.PostAsync(_webhookUrl, contentData, stoppingToken);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                _logger.LogError($"Error during sending of discord message. Exception {ex}");
-                throw;
+                // Logged only: a failing notification must not skip the standings comparison that follows.
+                _logger.LogError(ex, "Error during sending of discord message");
             }
 #else
             await Task.CompletedTask;

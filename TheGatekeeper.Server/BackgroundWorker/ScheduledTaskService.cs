@@ -29,33 +29,35 @@ namespace TheGateKeeper.Server.BackgroundWorker
                     var blockedPlayers = await _playersCollection.Find(t =>
                         t.Voting.voteBlockedUntil >= now.AddSeconds(1) && t.Voting.isBlocked)
                         .ToListAsync(stoppingToken);
-                    foreach (var task in blockedPlayers)
+                    // One message carries the whole list, so it is sent once per round, not once per player.
+                    if (blockedPlayers.Count > 0)
                     {
                         try
                         {
-                            await _eventHub.Clients.All.SendAsync("ReceiveFrontEndInfo", blockedPlayers.PlayerToFrontEndInfo(_mapper, _logger));
+                            await _eventHub.Clients.All.SendAsync("ReceiveFrontEndInfo", blockedPlayers.PlayerToFrontEndInfo(_mapper, _logger), stoppingToken);
                         }
-                        catch (Exception ex)
+                        catch (Exception ex) when (ex is not OperationCanceledException)
                         {
-                            _logger.LogError($"Error executing task {task.Id}: {ex.Message}");
+                            _logger.LogError(ex, "Sending the blocked players failed");
                         }
                     }
 
                     var playersToUnblock = await _playersCollection.Find(t =>
                         t.Voting.voteBlockedUntil <= now.AddSeconds(1) && t.Voting.isBlocked)
                         .ToListAsync(stoppingToken);
-                    foreach (var task in playersToUnblock)
+                    if (playersToUnblock.Count > 0)
                     {
                         try
                         {
-                            await _eventHub.Clients.All.SendAsync("ReceiveFrontEndInfo", playersToUnblock.PlayerToFrontEndInfoUnblocked());
-                            var filter = Builders<PlayerDaoV1>.Filter.Eq(doc => doc.UserName, task.UserName);
+                            var names = playersToUnblock.Select(p => p.UserName).ToList();
+                            var filter = Builders<PlayerDaoV1>.Filter.In(doc => doc.UserName, names);
                             var update = Builders<PlayerDaoV1>.Update.Set(doc => doc.Voting.isBlocked, false);
-                            await _playersCollection.UpdateOneAsync(filter, update);
+                            await _playersCollection.UpdateManyAsync(filter, update, cancellationToken: stoppingToken);
+                            await _eventHub.Clients.All.SendAsync("ReceiveFrontEndInfo", playersToUnblock.PlayerToFrontEndInfoUnblocked(), stoppingToken);
                         }
-                        catch (Exception ex)
+                        catch (Exception ex) when (ex is not OperationCanceledException)
                         {
-                            _logger.LogError($"Error  executing task {task.Id}: {ex.Message}");
+                            _logger.LogError(ex, "Unblocking players failed");
                         }
                     }
 

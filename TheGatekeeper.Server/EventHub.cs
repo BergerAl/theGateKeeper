@@ -24,7 +24,7 @@ namespace TheGateKeeper.Server
             await base.OnConnectedAsync();
         }
 
-        public override async Task OnDisconnectedAsync(Exception exception)
+        public override async Task OnDisconnectedAsync(Exception? exception)
         {
             _connectionManager.RemoveConnection(Context.ConnectionId);
             await Clients.All.SendAsync("UsersOnline", new GateKeeperAppInfoDtoV1() { UsersOnline = _connectionManager.GetConnectionCount() });

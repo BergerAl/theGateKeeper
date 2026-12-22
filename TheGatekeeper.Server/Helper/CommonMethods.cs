@@ -88,14 +88,15 @@ namespace TheGateKeeper.Server
             var responseList = new List<FrontEndInfoDtoV1>();
             foreach (var player in players)
             {
-                var element = player.LeagueEntries.Where(x => x.queueType == "RANKED_SOLO_5x5").First();
+                // Players without solo queue games have no entry; report them as unranked instead of throwing.
+                var element = player.LeagueEntries?.FirstOrDefault(x => x.queueType == "RANKED_SOLO_5x5");
                 var frontEndInfo = new FrontEndInfoDtoV1()
                 {
-                    leaguePoints = element.leaguePoints,
+                    leaguePoints = element?.leaguePoints ?? 0,
                     name = player.UserName,
-                    rank = element.rank,
-                    tier = element.tier,
-                    playedGames = element.wins + element.losses,
+                    rank = element?.rank ?? "Loves his wood",
+                    tier = element?.tier ?? "UNRANKED",
+                    playedGames = element is null ? 0 : element.wins + element.losses,
                     voting = new VotingDtoV1() { isBlocked = false, voteBlockedUntil = player.Voting.voteBlockedUntil }
                 };
                 responseList.Add(frontEndInfo);

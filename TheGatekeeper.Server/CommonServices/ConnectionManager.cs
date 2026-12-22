@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+
 namespace TheGateKeeper.Server.ConnectionManager
 {
     public interface IConnectionManager
@@ -7,18 +9,21 @@ namespace TheGateKeeper.Server.ConnectionManager
         int GetConnectionCount();
     }
 
+    /// <summary>
+    /// Counts the open SignalR connections. SignalR calls it from many threads at once, so it must be thread-safe.
+    /// </summary>
     public class ConnectionManager : IConnectionManager
     {
-        private static HashSet<string> _connections = [];
+        private readonly ConcurrentDictionary<string, byte> _connections = new();
 
         public void AddConnection(string connectionId)
         {
-            _connections.Add(connectionId);
+            _connections.TryAdd(connectionId, 0);
         }
 
         public void RemoveConnection(string connectionId)
         {
-            _connections.Remove(connectionId);
+            _connections.TryRemove(connectionId, out _);
         }
 
         public int GetConnectionCount()
