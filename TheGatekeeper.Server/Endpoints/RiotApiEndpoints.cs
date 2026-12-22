@@ -13,69 +13,49 @@ namespace TheGateKeeper.Server.Endpoints
                 .WithTags("TheGateKeeper");
 
             group.MapGet("getCurrentRanks", async (IRiotApi riotApi) =>
-            {
-                var ranks = await riotApi.GetAllRanks();
-                return Results.Ok(ranks);
-            })
-            .WithName("GetCurrentRanks")
-            .Produces<IEnumerable<FrontEndInfoDtoV1>>();
+                Results.Ok(await riotApi.GetAllRanks().ConfigureAwait(false)))
+                .WithName("GetCurrentRanks")
+                .Produces<IEnumerable<FrontEndInfoDtoV1>>();
 
             group.MapGet("getCurrentVoteStandings", async (IVotingService votingService) =>
-            {
-                var standings = await votingService.GetVoteStandings();
-                return Results.Ok(standings);
-            })
-            .WithName("GetCurrentVoteStandings")
-            .Produces<IEnumerable<VoteStandingsDtoV1>>();
+                Results.Ok(await votingService.GetVoteStandings().ConfigureAwait(false)))
+                .WithName("GetCurrentVoteStandings")
+                .Produces<IEnumerable<VoteStandingsDtoV1>>();
 
             group.MapGet("getHistory", async ([FromQuery] string userName, IRiotApi riotApi) =>
-            {
-                var history = await riotApi.GetHistory(userName);
-                return Results.Ok(history);
-            })
-            .WithName("GetHistory")
-            .Produces<RankTimeLineEntryDaoV1>();
+                Results.Ok(await riotApi.GetHistory(userName).ConfigureAwait(false)))
+                .WithName("GetHistory")
+                .Produces<RankTimeLineEntryDaoV1>();
 
-            group.MapPost("voteForUser", async ([FromBody] string userName, IVotingService votingService) =>
-            {
-                if (userName is null)
-                {
-                    return Results.BadRequest(new { message = "No userName provided" });
-                }
-                try
-                {
-                    var result = await votingService.VoteForUser(userName);
-                    if (result.Success)
-                    {
-                        return Results.Ok();
-                    }
-                    return Results.BadRequest(new { message = result.ErrorMessage });
-                }
-                catch (Exception e)
-                {
-                    return Results.BadRequest(new { message = $"Couldn't vote for user because of exception: {e}" });
-                }
-            })
-            .WithName("VoteForUser");
-
-            group.MapPost("apiKey", ([FromBody] string apiKey, IRiotApi riotApi) =>
-            {
-                try
-                {
-                    if (riotApi.SetNewApiKey(apiKey))
-                    {
-                        return Results.Ok($"New api key set");
-                    }
-                    return Results.BadRequest(new { message = "New api key not set" });
-                }
-                catch (Exception e)
-                {
-                    return Results.BadRequest(new { message = $"Couldn't set new api, because of exception: {e}" });
-                }
-            })
-            .WithName("AddNewApiKey");
+            // Public on purpose: everyone on the standings page may vote; a per-player cooldown limits it.
+            group.MapPost("voteForUser", VoteForUserAsync)
+                .WithName("VoteForUser");
 
             return endpoints;
+        }
+
+        /// <summary>
+        /// Counts a vote for a player on the standings page.
+        /// </summary>
+        internal static async Task<IResult> VoteForUserAsync([FromBody] string? userName, IVotingService votingService, ILoggerFactory loggerFactory)
+        {
+            if (string.IsNullOrWhiteSpace(userName))
+            {
+                return Results.BadRequest(new { message = "No userName provided" });
+            }
+
+            try
+            {
+                var result = await votingService.VoteForUser(userName).ConfigureAwait(false);
+                return result.Success
+                    ? Results.Ok()
+                    : Results.BadRequest(new { message = result.ErrorMessage });
+            }
+            catch (Exception ex)
+            {
+                loggerFactory.CreateLogger(nameof(RiotApiEndpoints)).LogError(ex, "Voting for {UserName} failed.", userName);
+                return Results.Problem("Voting failed.");
+            }
         }
     }
 }

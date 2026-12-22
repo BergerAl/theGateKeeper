@@ -10,7 +10,12 @@ namespace TheGateKeeper.Server.WheelService
         Task NotifySpinResultAsync(string selectedUser, string result);
         void SetPendingSpinUser(string username);
         string? GetPendingSpinUser();
-        void ClearPendingSpinUser();
+
+        /// <summary>
+        /// Clears the pending spin if it belongs to the given user. Only one caller can win, so a spin is reported once.
+        /// </summary>
+        /// <returns>The name of the pending user when the claim succeeded, otherwise null.</returns>
+        string? TryClaimPendingSpin(string username);
     }
 
     public class WheelService : IWheelService
@@ -33,27 +38,40 @@ namespace TheGateKeeper.Server.WheelService
 
         public async Task<List<string>> GetOptionsAsync()
         {
-            var config = await _collection.Find(_ => true).FirstOrDefaultAsync();
+            var config = await _collection.Find(_ => true).FirstOrDefaultAsync().ConfigureAwait(false);
             return config?.Options ?? [];
         }
 
         public async Task SaveOptionsAsync(List<string> options)
         {
-            var existing = await _collection.Find(_ => true).FirstOrDefaultAsync();
+            var existing = await _collection.Find(_ => true).FirstOrDefaultAsync().ConfigureAwait(false);
             if (existing == null)
             {
-                await _collection.InsertOneAsync(new WheelConfigDaoV1 { Options = options });
+                await _collection.InsertOneAsync(new WheelConfigDaoV1 { Options = options }).ConfigureAwait(false);
             }
             else
             {
                 var update = Builders<WheelConfigDaoV1>.Update.Set(d => d.Options, options);
-                await _collection.UpdateOneAsync(d => d.Id == existing.Id, update);
+                await _collection.UpdateOneAsync(d => d.Id == existing.Id, update).ConfigureAwait(false);
             }
         }
 
-        public void SetPendingSpinUser(string username) => _pendingSpinUser = username;
-        public string? GetPendingSpinUser() => _pendingSpinUser;
-        public void ClearPendingSpinUser() => _pendingSpinUser = null;
+        public void SetPendingSpinUser(string username) => Volatile.Write(ref _pendingSpinUser, username);
+
+        public string? GetPendingSpinUser() => Volatile.Read(ref _pendingSpinUser);
+
+        public string? TryClaimPendingSpin(string username)
+        {
+            var pending = Volatile.Read(ref _pendingSpinUser);
+            if (pending is null || !string.Equals(pending, username, StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            return ReferenceEquals(Interlocked.CompareExchange(ref _pendingSpinUser, null, pending), pending)
+                ? pending
+                : null;
+        }
 
         public async Task NotifySpinResultAsync(string selectedUser, string result)
         {
@@ -61,7 +79,7 @@ namespace TheGateKeeper.Server.WheelService
             var body = $"{selectedUser} spun the wheel and landed on {result}!";
             try
             {
-                await _pushService.SendNotificationToAllAsync(title, body);
+                await _pushService.SendNotificationToAllAsync(title, body).ConfigureAwait(false);
             }
             catch (Exception ex)
             {

@@ -1,6 +1,5 @@
 using MongoDB.Driver;
-using System.Net.Http.Headers;
-using System.Text.Json;
+using TheGateKeeper.Server.Keycloak;
 using WebPush;
 
 namespace TheGateKeeper.Server.InfrastructureService
@@ -14,12 +13,11 @@ namespace TheGateKeeper.Server.InfrastructureService
         string GetVapidPublicKey();
     }
 
-    public class WebPushNotificationService : IWebPushNotificationService
+    internal sealed class WebPushNotificationService : IWebPushNotificationService
     {
         private readonly IMongoCollection<PushSubscriptionDaoV1> _subscriptions;
         private readonly ILogger<WebPushNotificationService> _logger;
-        private readonly IHttpClientFactory _httpClientFactory;
-        private readonly IConfiguration _configuration;
+        private readonly IKeycloakAdminClient _keycloak;
         private readonly string _vapidPublicKey;
         private readonly string _vapidPrivateKey;
         private readonly string _vapidSubject;
@@ -28,11 +26,10 @@ namespace TheGateKeeper.Server.InfrastructureService
             IMongoClient mongoClient,
             ILogger<WebPushNotificationService> logger,
             IConfiguration configuration,
-            IHttpClientFactory httpClientFactory)
+            IKeycloakAdminClient keycloak)
         {
             _logger = logger;
-            _configuration = configuration;
-            _httpClientFactory = httpClientFactory;
+            _keycloak = keycloak;
             var database = mongoClient.GetDatabase("gateKeeper");
             _subscriptions = database.GetCollection<PushSubscriptionDaoV1>("pushSubscriptions");
 
@@ -56,73 +53,35 @@ namespace TheGateKeeper.Server.InfrastructureService
                 CreatedAt = DateTime.UtcNow
             };
             var options = new ReplaceOptions { IsUpsert = true };
-            await _subscriptions.ReplaceOneAsync(filter, replacement, options);
+            await _subscriptions.ReplaceOneAsync(filter, replacement, options).ConfigureAwait(false);
         }
 
         public async Task RemoveSubscriptionAsync(string userId)
         {
             var filter = Builders<PushSubscriptionDaoV1>.Filter.Eq(s => s.UserId, userId);
-            await _subscriptions.DeleteOneAsync(filter);
+            await _subscriptions.DeleteOneAsync(filter).ConfigureAwait(false);
         }
 
         public async Task SendNotificationToAllAsync(string title, string body, string? icon = null)
         {
-            var enabledUserIds = await GetEnabledKeycloakUserIdsAsync();
-            var allSubs = await _subscriptions.Find(_ => true).ToListAsync();
+            var enabledUserIds = await GetEnabledKeycloakUserIdsAsync().ConfigureAwait(false);
+            var allSubs = await _subscriptions.Find(_ => true).ToListAsync().ConfigureAwait(false);
             var filteredSubs = enabledUserIds is not null
                 ? allSubs.Where(s => enabledUserIds.Contains(s.UserId)).ToList()
                 : allSubs;
             var tasks = filteredSubs.Select(sub => SendToSubscriptionAsync(sub, title, body, icon));
-            await Task.WhenAll(tasks);
+            await Task.WhenAll(tasks).ConfigureAwait(false);
         }
 
+        /// <summary>
+        /// Returns the ids of the enabled Keycloak users, or null when Keycloak cannot be read.
+        /// </summary>
         private async Task<HashSet<string>?> GetEnabledKeycloakUserIdsAsync()
         {
             try
             {
-                var keycloakUrl = _configuration["Keycloak:auth-server-url"]?.TrimEnd('/') ?? "http://keycloak:8080";
-                var realm = _configuration["Keycloak:realm"] ?? "thegatekeeper";
-                var adminUser = SecretsHelper.GetSecret(_configuration, "keycloak_admin");
-                var adminPassword = SecretsHelper.GetSecret(_configuration, "keycloak_admin_password");
-
-                var client = _httpClientFactory.CreateClient();
-
-                var tokenResponse = await client.PostAsync(
-                    $"{keycloakUrl}/realms/master/protocol/openid-connect/token",
-                    new FormUrlEncodedContent(new Dictionary<string, string>
-                    {
-                        ["grant_type"] = "password",
-                        ["client_id"] = "admin-cli",
-                        ["username"] = adminUser,
-                        ["password"] = adminPassword,
-                    }));
-
-                if (!tokenResponse.IsSuccessStatusCode)
-                {
-                    _logger.LogWarning("Could not authenticate with Keycloak admin — sending to all subscribers.");
-                    return null;
-                }
-
-                var tokenDoc = JsonDocument.Parse(await tokenResponse.Content.ReadAsStringAsync());
-                var accessToken = tokenDoc.RootElement.GetProperty("access_token").GetString();
-
-                var usersRequest = new HttpRequestMessage(HttpMethod.Get,
-                    $"{keycloakUrl}/admin/realms/{realm}/users?max=500");
-                usersRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
-
-                var usersResponse = await client.SendAsync(usersRequest);
-                if (!usersResponse.IsSuccessStatusCode)
-                {
-                    _logger.LogWarning("Could not fetch users from Keycloak — sending to all subscribers.");
-                    return null;
-                }
-
-                var usersDoc = JsonDocument.Parse(await usersResponse.Content.ReadAsStringAsync());
-                return usersDoc.RootElement.EnumerateArray()
-                    .Where(u => u.TryGetProperty("enabled", out var enabled) && enabled.GetBoolean())
-                    .Select(u => u.TryGetProperty("id", out var id) ? id.GetString() : null)
-                    .Where(id => id is not null)
-                    .ToHashSet()!;
+                var users = await _keycloak.GetUsersAsync(CancellationToken.None).ConfigureAwait(false);
+                return users.Where(u => u.Enabled).Select(u => u.Id).ToHashSet();
             }
             catch (Exception ex)
             {
@@ -134,9 +93,9 @@ namespace TheGateKeeper.Server.InfrastructureService
         public async Task SendNotificationToUserAsync(string userId, string title, string body, string? icon = null)
         {
             var filter = Builders<PushSubscriptionDaoV1>.Filter.Eq(s => s.UserId, userId);
-            var sub = await _subscriptions.Find(filter).FirstOrDefaultAsync();
+            var sub = await _subscriptions.Find(filter).FirstOrDefaultAsync().ConfigureAwait(false);
             if (sub is null) return;
-            await SendToSubscriptionAsync(sub, title, body, icon);
+            await SendToSubscriptionAsync(sub, title, body, icon).ConfigureAwait(false);
         }
 
         private async Task SendToSubscriptionAsync(PushSubscriptionDaoV1 sub, string title, string body, string? icon)
@@ -154,14 +113,14 @@ namespace TheGateKeeper.Server.InfrastructureService
                     icon = icon ?? "/images/clown.png"
                 });
 
-                await webPushClient.SendNotificationAsync(subscription, payload);
+                await webPushClient.SendNotificationAsync(subscription, payload).ConfigureAwait(false);
             }
             catch (WebPushException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Gone
                                            || ex.StatusCode == System.Net.HttpStatusCode.NotFound)
             {
                 // Subscription is no longer valid — attempt cleanup but don't crash if permissions are missing
                 _logger.LogInformation("Push subscription for user {UserId} expired, removing.", sub.UserId);
-                try { await RemoveSubscriptionAsync(sub.UserId); }
+                try { await RemoveSubscriptionAsync(sub.UserId).ConfigureAwait(false); }
                 catch (Exception cleanupEx) { _logger.LogWarning(cleanupEx, "Could not remove expired subscription for user {UserId}.", sub.UserId); }
             }
             catch (Exception ex)

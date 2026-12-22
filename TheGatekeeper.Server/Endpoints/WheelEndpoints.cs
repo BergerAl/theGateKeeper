@@ -1,14 +1,21 @@
 using Microsoft.AspNetCore.SignalR;
+using System.Security.Claims;
+using TheGateKeeper.Server.Authorization;
 using TheGateKeeper.Server.WheelService;
 
 namespace TheGateKeeper.Server.Endpoints
 {
-    public record WheelSpinRequest(string SelectedUser, string Result);
+    /// <param name="SelectedUser">Ignored by the server, which uses the calling user. Kept for older clients.</param>
+    /// <param name="Result">The option the wheel landed on. Must be one of the configured options.</param>
+    public record WheelSpinRequest(string? SelectedUser, string Result);
     public record WheelOptionsUpdateRequest(List<string> Options);
     public record WheelOpenRequest(string SelectedUser);
 
     public static class WheelEndpoints
     {
+        private const int MaxOptions = 50;
+        private const int MaxOptionLength = 100;
+
         public static IEndpointRouteBuilder MapWheelEndpoints(this IEndpointRouteBuilder endpoints)
         {
             var group = endpoints.MapGroup("api/wheel")
@@ -16,71 +23,89 @@ namespace TheGateKeeper.Server.Endpoints
 
             // Public: get the current wheel options
             group.MapGet("options", async (IWheelService wheelService) =>
-            {
-                var options = await wheelService.GetOptionsAsync();
-                return Results.Ok(new { options });
-            })
-            .WithName("GetWheelOptions");
+                Results.Ok(new { options = await wheelService.GetOptionsAsync().ConfigureAwait(false) }))
+                .WithName("GetWheelOptions");
 
-            // Admin-only: update wheel options
-            group.MapPut("options", async (
-                HttpRequest httpRequest,
-                WheelOptionsUpdateRequest body,
-                IWheelService wheelService) =>
-            {
-                if (!JwtHelper.HasRealmRole(httpRequest, "Admin"))
-                    return Results.Forbid();
+            group.MapPut("options", UpdateOptionsAsync)
+                .RequireAuthorization(Policies.Admin)
+                .WithName("UpdateWheelOptions");
 
-                await wheelService.SaveOptionsAsync(body.Options);
-                return Results.NoContent();
-            })
-            .WithName("UpdateWheelOptions");
+            group.MapPost("spin", SpinAsync)
+                .RequireAuthorization()
+                .WithName("SpinWheel");
 
-            // Authenticated: record a spin result and notify all subscribers
-            // Only the user that was selected via the 'open' endpoint may submit a result.
-            group.MapPost("spin", async (
-                HttpRequest httpRequest,
-                WheelSpinRequest body,
-                IWheelService wheelService) =>
-            {
-                if (JwtHelper.DecodePayload(httpRequest) is null)
-                    return Results.Unauthorized();
-
-                var pendingUser = wheelService.GetPendingSpinUser();
-                var callerUsername = JwtHelper.GetPreferredUsername(httpRequest);
-
-                if (pendingUser is null || !string.Equals(pendingUser, callerUsername, StringComparison.OrdinalIgnoreCase))
-                    return Results.Forbid();
-
-                if (string.IsNullOrWhiteSpace(body.SelectedUser) || string.IsNullOrWhiteSpace(body.Result))
-                    return Results.BadRequest(new { message = "SelectedUser and Result are required." });
-
-                wheelService.ClearPendingSpinUser();
-                await wheelService.NotifySpinResultAsync(body.SelectedUser, body.Result);
-                return Results.Ok();
-            })
-            .WithName("SpinWheel");
-
-            // Admin-only: signal a specific user to open the spin wheel on their screen
-            group.MapPost("open", async (
-                HttpRequest httpRequest,
-                WheelOpenRequest body,
-                IHubContext<EventHub> hub,
-                IWheelService wheelService) =>
-            {
-                if (!JwtHelper.HasRealmRole(httpRequest, "Admin"))
-                    return Results.Forbid();
-
-                if (string.IsNullOrWhiteSpace(body.SelectedUser))
-                    return Results.BadRequest(new { message = "SelectedUser is required." });
-
-                wheelService.SetPendingSpinUser(body.SelectedUser);
-                await hub.Clients.All.SendAsync("OpenWheelFor", body.SelectedUser);
-                return Results.Ok();
-            })
-            .WithName("OpenWheelFor");
+            group.MapPost("open", OpenAsync)
+                .RequireAuthorization(Policies.Admin)
+                .WithName("OpenWheelFor");
 
             return endpoints;
+        }
+
+        /// <summary>
+        /// Replaces the wheel options. Admins only.
+        /// </summary>
+        internal static async Task<IResult> UpdateOptionsAsync(WheelOptionsUpdateRequest body, IWheelService wheelService)
+        {
+            var options = (body.Options ?? [])
+                .Select(o => o?.Trim() ?? "")
+                .Where(o => o.Length > 0)
+                .ToList();
+
+            if (options.Count > MaxOptions || options.Any(o => o.Length > MaxOptionLength))
+            {
+                return Results.BadRequest(new { message = $"At most {MaxOptions} options of up to {MaxOptionLength} characters are allowed." });
+            }
+
+            await wheelService.SaveOptionsAsync(options).ConfigureAwait(false);
+            return Results.NoContent();
+        }
+
+        /// <summary>
+        /// Records the spin result of the user the admin opened the wheel for, and notifies all subscribers.
+        /// </summary>
+        internal static async Task<IResult> SpinAsync(WheelSpinRequest body, ClaimsPrincipal user, IWheelService wheelService)
+        {
+            var caller = KeycloakClaims.GetUsername(user);
+            if (string.IsNullOrWhiteSpace(caller))
+            {
+                return Results.Unauthorized();
+            }
+
+            if (string.IsNullOrWhiteSpace(body.Result))
+            {
+                return Results.BadRequest(new { message = "Result is required." });
+            }
+
+            var options = await wheelService.GetOptionsAsync().ConfigureAwait(false);
+            var result = options.FirstOrDefault(o => string.Equals(o, body.Result, StringComparison.Ordinal));
+            if (result is null)
+            {
+                return Results.BadRequest(new { message = "Result is not one of the wheel options." });
+            }
+
+            var spinner = wheelService.TryClaimPendingSpin(caller);
+            if (spinner is null)
+            {
+                return Results.Forbid();
+            }
+
+            await wheelService.NotifySpinResultAsync(spinner, result).ConfigureAwait(false);
+            return Results.Ok();
+        }
+
+        /// <summary>
+        /// Opens the spin wheel on the screen of one user. Admins only.
+        /// </summary>
+        internal static async Task<IResult> OpenAsync(WheelOpenRequest body, IHubContext<EventHub> hub, IWheelService wheelService)
+        {
+            if (string.IsNullOrWhiteSpace(body.SelectedUser))
+            {
+                return Results.BadRequest(new { message = "SelectedUser is required." });
+            }
+
+            wheelService.SetPendingSpinUser(body.SelectedUser);
+            await hub.Clients.All.SendAsync("OpenWheelFor", body.SelectedUser).ConfigureAwait(false);
+            return Results.Ok();
         }
     }
 }

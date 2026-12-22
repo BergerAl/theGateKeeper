@@ -13,7 +13,8 @@ namespace TheGateKeeper.Server.BackgroundWorker
                            .GetCollection<ItemDaoV1>("items");
         private readonly IMongoCollection<AppConfigurationDaoV1> _appConfiguration = client.GetDatabase("gateKeeper").GetCollection<AppConfigurationDaoV1>("appConfiguration");
         private readonly ILogger<MatchWatcherService> _logger = logger;
-        private readonly HttpClient _httpClient = httpClientFactory.CreateClient();
+        private readonly HttpClient _httpClient = httpClientFactory.CreateClient(RiotApiKeyHandler.HttpClientName);
+        private readonly HttpClient _discordClient = httpClientFactory.CreateClient();
         private readonly IHubContext<EventHub> _eventHub = eventHub;
         private readonly DtoMapper _mapper = mapper;
         private readonly IRiotApi _riotApi = riotApi;
@@ -45,7 +46,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
                                 continue;
                             }
 
-                            var url = $"{_matchIdsByPuuidUrl}{puuid}/ids?start=0&count=20&api_key={_riotApi.GetCurrentApiKey()}";
+                            var url = $"{_matchIdsByPuuidUrl}{puuid}/ids?start=0&count=20";
                             var response = await _httpClient.GetAsync(url, stoppingToken);
                             
                             if (!response.IsSuccessStatusCode)
@@ -111,7 +112,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
                     return;
                 }
 
-                var matchUrl = $"{_matchDetailsUrl}{matchId}?api_key={_riotApi.GetCurrentApiKey()}";
+                var matchUrl = $"{_matchDetailsUrl}{matchId}";
                 var matchResponse = await _httpClient.GetAsync(matchUrl, stoppingToken);
 
                 if (!matchResponse.IsSuccessStatusCode)
@@ -229,7 +230,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
                                   $"Why are you playing Swiftplay, you dirty cheater?! Go play ranked!"
                     };
 
-                    await _httpClient.PostAsJsonAsync(webhookUrl, swiftplayMessage, stoppingToken);
+                    await _discordClient.PostAsJsonAsync(webhookUrl, swiftplayMessage, stoppingToken);
                     _logger.LogInformation($"Discord Swiftplay shame notification sent for {playerName}");
                 }
 
@@ -271,7 +272,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
                                   $"What a fucking terrorist!"
                     };
 
-                var response = await _httpClient.PostAsJsonAsync(webhookUrl, message, stoppingToken);
+                var response = await _discordClient.PostAsJsonAsync(webhookUrl, message, stoppingToken);
                 
                 if (response.IsSuccessStatusCode)
                 {

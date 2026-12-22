@@ -3,9 +3,16 @@
 services:
   the-gate-keeper:
     environment:
-      Keycloak__auth-server-url: http://keycloak:8080
+      # Tokens are issued for the URL the browser uses ...
+      Authentication__Authority: http://localhost:8892/realms/thegatekeeper
+      # ... but inside Docker the backend reaches Keycloak by its service name.
+      Authentication__MetadataAddress: http://keycloak:8080/realms/thegatekeeper/.well-known/openid-configuration
+      Authentication__RequireHttpsMetadata: "false"
+      KeycloakAdmin__BaseUrl: http://keycloak:8080
 
   keycloak:
     environment:
       KC_HOSTNAME: http://localhost:8892
       KC_HTTP_ENABLED: "true"
+      # Serve jwks_uri and the token endpoint on the URL the request came in on (http://keycloak:8080 for the backend).
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"

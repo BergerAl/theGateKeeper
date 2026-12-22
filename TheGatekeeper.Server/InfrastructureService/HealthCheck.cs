@@ -3,18 +3,12 @@ using TheGateKeeper.Server.RiotsApiService;
 
 namespace TheGateKeeper.Server.InfrastructureService
 {
-    public class HealthCheck : IHealthCheck
+    /// <summary>
+    /// Checks that the Riot API answers with the configured key.
+    /// </summary>
+    public class HealthCheck(IHttpClientFactory httpClientFactory) : IHealthCheck
     {
-        private readonly HttpClient _httpClient;
-
-        private readonly IRiotApi _riotApi;
-        private readonly string lolStatusApi = "https://euw1.api.riotgames.com/lol/status/v4/platform-data?api_key=";
-
-        public HealthCheck(IHttpClientFactory httpClientFactory, IConfiguration configuration, IRiotApi riotApi)
-        {
-            _httpClient = httpClientFactory.CreateClient();
-            _riotApi = riotApi;
-        }
+        private const string LolStatusApi = "https://euw1.api.riotgames.com/lol/status/v4/platform-data";
 
         public async Task<HealthCheckResult> CheckHealthAsync(
             HealthCheckContext context,
@@ -22,21 +16,16 @@ namespace TheGateKeeper.Server.InfrastructureService
         {
             try
             {
-                var response = await _httpClient.GetAsync($"{lolStatusApi}{_riotApi.GetCurrentApiKey()}",
-                    cancellationToken);
+                var httpClient = httpClientFactory.CreateClient(RiotApiKeyHandler.HttpClientName);
+                using var response = await httpClient.GetAsync(LolStatusApi, cancellationToken).ConfigureAwait(false);
 
-                if (!response.IsSuccessStatusCode)
-                {
-                    return HealthCheckResult.Unhealthy($"URL returned status code {response.StatusCode}");
-
-                }
-
-                return HealthCheckResult.Healthy("Health check was successful");
-
+                return response.IsSuccessStatusCode
+                    ? HealthCheckResult.Healthy("Health check was successful")
+                    : HealthCheckResult.Unhealthy($"Riot API returned status code {(int)response.StatusCode}");
             }
             catch (Exception ex)
             {
-                return HealthCheckResult.Unhealthy(ex.Message);
+                return HealthCheckResult.Unhealthy("Riot API is not reachable", ex);
             }
         }
     }

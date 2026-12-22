@@ -15,6 +15,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
         private readonly IMongoCollection<GateKeeperInformationDaoV1> _gateKeeperCollection;
         private readonly IMongoCollection<RankTimeLineEntryDaoV1> _historyCollection;
         private readonly HttpClient _httpClient;
+        private readonly HttpClient _discordClient;
         private readonly string riotLeagueApi = "https://euw1.api.riotgames.com/lol/league/v4/entries/by-puuid/";
         private readonly string riotIdByNameAndTag = "https://europe.api.riotgames.com/riot/account/v1/accounts/by-riot-id/";
         private readonly string riotSummonerByPuuid = "https://euw1.api.riotgames.com/lol/summoner/v4/summoners/by-puuid/";
@@ -28,7 +29,8 @@ namespace TheGateKeeper.Server.BackgroundWorker
         {
             _logger = logger;
             _mapper = mapper;
-            _httpClient = httpClientFactory.CreateClient();
+            _httpClient = httpClientFactory.CreateClient(RiotApiKeyHandler.HttpClientName);
+            _discordClient = httpClientFactory.CreateClient();
             var database = mongoClient.GetDatabase("gateKeeper");
             _playersCollection = database.GetCollection<PlayerDaoV1>("players");
             _standingsCollection = database.GetCollection<StoredStandingsDaoV1>("standings");
@@ -184,7 +186,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
         {
             try
             {
-                var url = $"{riotIdByNameAndTag}{userName}/{tag}?api_key={_riotApi.GetCurrentApiKey()}";
+                var url = $"{riotIdByNameAndTag}{userName}/{tag}";
                 var response = await _httpClient.GetAsync(url, stoppingToken);
                 if (!response.IsSuccessStatusCode)
                 {
@@ -206,7 +208,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
             try
             {
 
-                var url = $"{riotSummonerByPuuid}{puuid}?api_key={_riotApi.GetCurrentApiKey()}";
+                var url = $"{riotSummonerByPuuid}{puuid}";
                 var response = await _httpClient.GetAsync(url, stoppingToken);
                 if (!response.IsSuccessStatusCode)
                 {
@@ -227,7 +229,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
         {
             try
             {
-                var url = $"{riotLeagueApi}{id}?api_key={_riotApi.GetCurrentApiKey()}";
+                var url = $"{riotLeagueApi}{id}";
                 var response = await _httpClient.GetAsync(url, stoppingToken);
                 if (!response.IsSuccessStatusCode)
                 {
@@ -328,7 +330,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
             var json = JsonSerializer.Serialize(payload);
             var contentData = new StringContent(json, Encoding.UTF8, "application/json");
 
-            await _httpClient.PostAsync(_webhookUrl, contentData, stoppingToken);
+            await _discordClient.PostAsync(_webhookUrl, contentData, stoppingToken);
 #else
             await Task.CompletedTask;
 #endif
@@ -342,7 +344,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
                 var emptyFilter = Builders<GateKeeperInformationDaoV1>.Filter.Empty;
                 var gateKeeperInfo = await _gateKeeperCollection.Find(_ => true).FirstAsync();
                 var gateKeeper = _playersCollection.Find(x => x.UserName.Equals(gateKeeperInfo.Name)).First();
-                var url = $"{riotSpectatorId}{gateKeeper.Account.puuid}?api_key={_riotApi.GetCurrentApiKey()}";
+                var url = $"{riotSpectatorId}{gateKeeper.Account.puuid}";
                 var response = await _httpClient.GetAsync(url, stoppingToken);
                 if (!response.IsSuccessStatusCode)
                 {
@@ -368,7 +370,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
                 var json = JsonSerializer.Serialize(payload);
                 var contentData = new StringContent(json, Encoding.UTF8, "application/json");
 
-                await _httpClient.PostAsync(_webhookUrl, contentData, stoppingToken);
+                await _discordClient.PostAsync(_webhookUrl, contentData, stoppingToken);
             }
             catch (Exception ex)
             {

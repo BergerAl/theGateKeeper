@@ -1,5 +1,3 @@
-using Keycloak.AuthServices.Authentication;
-using Keycloak.AuthServices.Authorization;
 using Mcrio.Configuration.Provider.Docker.Secrets;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
@@ -8,13 +6,17 @@ using Serilog;
 using System.Text.Json.Serialization;
 using TheGateKeeper.Server;
 using TheGateKeeper.Server.AppControl;
+using TheGateKeeper.Server.Authorization;
 using TheGateKeeper.Server.BackgroundWorker;
+using TheGateKeeper.Server.Configuration;
 using TheGateKeeper.Server.ConnectionManager;
+using TheGateKeeper.Server.Endpoints;
 using TheGateKeeper.Server.InfrastructureService;
+using TheGateKeeper.Server.Keycloak;
 using TheGateKeeper.Server.RiotsApiService;
+using TheGateKeeper.Server.UserVotes;
 using TheGateKeeper.Server.VotingService;
 using TheGateKeeper.Server.WheelService;
-using TheGateKeeper.Server.Endpoints;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -24,7 +26,7 @@ builder.Configuration.AddDockerSecrets();
 builder.Configuration.SetBasePath(builder.Environment.ContentRootPath)
     .AddJsonFile("appsettings.json", optional: false);
 
-builder.Configuration.AddJsonFile($"appsettings.{builder.Environment.EnvironmentName}.json", 
+builder.Configuration.AddJsonFile($"appsettings.{builder.Environment.EnvironmentName}.json",
     optional: true);
 #endif
 
@@ -34,22 +36,33 @@ var logger = new LoggerConfiguration()
 
 // Add services to the container.
 builder.Services.AddSerilog(logger);
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddMemoryCache();
 builder.Services.AddSingleton<IRiotApi, RiotApi>();
 builder.Services.AddSingleton<IVotingService, VotingService>();
 builder.Services.AddSingleton<IAppControl, AppControl>();
 builder.Services.AddSingleton<IConnectionManager, ConnectionManager>();
+builder.Services.AddSingleton<IUserVoteRepository, UserVoteRepository>();
 builder.Services.AddSingleton<DtoMapper>();
 builder.Services.AddHttpClient();
+builder.Services.AddTransient<RiotApiKeyHandler>();
+builder.Services.AddHttpClient(RiotApiKeyHandler.HttpClientName)
+    .AddHttpMessageHandler<RiotApiKeyHandler>();
+builder.Services.AddHttpClient(KeycloakAdminClient.HttpClientName);
+builder.Services.AddOptions<KeycloakAdminConfig>()
+    .BindConfiguration(KeycloakAdminConfig.SectionName)
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
+builder.Services.AddSingleton<IKeycloakAdminClient, KeycloakAdminClient>();
 #if DEBUG
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("_myAllowSpecificOrigins",
         builder =>
         {
-            builder.WithOrigins("https://localhost:3000")
+            builder.WithOrigins("http://localhost:3000", "https://localhost:3000")
                    .AllowAnyHeader()
                    .AllowAnyMethod()
-                   .SetIsOriginAllowed((x) => true)
                    .AllowCredentials();
         });
 });
@@ -84,14 +97,8 @@ builder.Services.AddHostedService<MatchWatcherService>();
 #endif
 builder.Services.AddSignalR();
 
-builder.Services.AddKeycloakWebApiAuthentication(builder.Configuration);
-builder.Services.AddAuthorization().AddKeycloakAuthorization(builder.Configuration);
+builder.Services.AddGateKeeperAuthentication();
 
-builder.Services.AddControllers()
-    .AddJsonOptions(options =>
-     {
-         options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter());
-     });
 // Configure JSON options for minimal APIs
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
@@ -117,13 +124,17 @@ app.MapHealthChecks("/api/health", new HealthCheckOptions
 {
     Predicate = _ => true,
 });
+// Liveness only: answers as long as the process runs, without calling MongoDB or Riot.
+app.MapHealthChecks("/api/health/live", new HealthCheckOptions
+{
+    Predicate = _ => false,
+});
 app.UseHttpsRedirection();
 app.UseRouting();
-app.MapHub<EventHub>("/backendUpdate");
 app.UseAuthentication();
 app.UseAuthorization();
+app.MapHub<EventHub>("/backendUpdate");
 
-// Map endpoints instead of controllers
 app.MapRiotApiEndpoints();
 app.MapAppConfigurationEndpoints();
 app.MapNotificationEndpoints();
@@ -131,3 +142,8 @@ app.MapKeycloakEndpoints();
 app.MapWheelEndpoints();
 
 app.Run();
+
+/// <summary>
+/// Entry point; partial and public so integration tests can start the app with WebApplicationFactory.
+/// </summary>
+public partial class Program;

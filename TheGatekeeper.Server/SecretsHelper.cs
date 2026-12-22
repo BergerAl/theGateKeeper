@@ -12,8 +12,7 @@
             { "vapid_public_key", "Vapid:PublicKey" },
             { "vapid_private_key", "Vapid:PrivateKey" },
             { "vapid_subject", "Vapid:Subject" },
-            { "keycloak_admin", "Keycloak:AdminUser" },
-            { "keycloak_admin_password", "Keycloak:AdminPassword" }
+            { "keycloak_backend_client_secret", "KeycloakAdmin:ClientSecret" }
         };
 
         public static string GetSecret(IConfiguration configuration, string keyValue)

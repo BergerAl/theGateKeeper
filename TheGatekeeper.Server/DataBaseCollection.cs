@@ -78,12 +78,13 @@ namespace TheGateKeeper.Server
         public List<RankTimeLineDaoV1> RankTimeLine { get; set; } = [];
     }
 
+    /// <remarks>
+    /// Has no Id property on purpose: documents created by upserts carry an ObjectId _id, older ones a string _id.
+    /// The _id is never read, and [BsonIgnoreExtraElements] skips it in both forms.
+    /// </remarks>
     [BsonIgnoreExtraElements]
     public class KeycloakUserVoteDaoV1
     {
-        [BsonId(IdGenerator = typeof(StringObjectIdGenerator))]
-        [BsonRepresentation(BsonType.String)]
-        public string Id { get; set; } = "";
         public string Username { get; set; } = "";
         public double VoteCount { get; set; } = 0;
         public double VotesCast { get; set; } = 0;
