@@ -1,0 +1,25 @@
+# Keep secrets, local state and build output out of the Docker build context.
+secrets/
+backups/
+.env*
+**/*.pem
+
+.git/
+.github/
+.vs/
+.vscode/
+.claude/
+**/*.user
+
+**/bin/
+**/obj/
+**/wwwroot/
+**/TestResults/
+
+**/node_modules/
+thegatekeeperfrontend/.next/
+thegatekeeperfrontend/out/
+thegatekeeperfrontend/types/
+
+docker-compose*.yml
+nginx/

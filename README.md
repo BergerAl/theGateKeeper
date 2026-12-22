@@ -20,6 +20,24 @@ docker compose up -d
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 ```
 
+### Keycloak version
+
+The Keycloak image is pinned through `KEYCLOAK_VERSION` in a `.env` file next to `docker-compose.yml`
+(the file is gitignored). Keycloak migrates its database on upgrade and cannot downgrade, so start with the
+version you run today. On the Raspberry Pi, before pulling anything:
+
+```bash
+# version of the Keycloak container that is running now
+docker ps --filter "ancestor=quay.io/keycloak/keycloak:latest" --format '{{.ID}}' \
+  | xargs docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}'
+echo "KEYCLOAK_VERSION=<that version>" > .env
+```
+
+Raise the version deliberately afterwards and read the Keycloak upgrade notes first.
+
+The backend container listens on port 8080 inside the container (it runs as a non-root user);
+the host port stays 8891, so a reverse proxy in front of it needs no change.
+
 ### Secrets
 
 Every file below must exist in `./secrets/` (one value per file, no quotes):

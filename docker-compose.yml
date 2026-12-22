@@ -48,14 +48,16 @@ services:
       - vapid_subject
       - keycloak_backend_client_secret
     ports:
-      - "8891:80"
-      # - "8891:8890"
-      # - "7234:7234"
+      - "8891:8080"
+    restart: unless-stopped
     networks:
       - my-network
 
   keycloak:
-    image: quay.io/keycloak/keycloak:latest
+    # Pinned on purpose: Keycloak migrates its database on upgrade and cannot go back.
+    # Set KEYCLOAK_VERSION in .env to the version you run today (see README) and raise it deliberately.
+    image: quay.io/keycloak/keycloak:${KEYCLOAK_VERSION:?Set KEYCLOAK_VERSION in .env, see README}
+    restart: unless-stopped
     environment:
       KC_DB: postgres
       KC_DB_URL_HOST: keycloak-db
@@ -66,11 +68,12 @@ services:
       KC_HOSTNAME: https://auth.bergeral.me
       KC_HOSTNAME_STRICT: "false"
       KC_HTTP_ENABLED: "true"
-    # Keycloak does not support _FILE env var suffix, so we read the secrets manually
-    entrypoint: ["/bin/bash", "-c", "export KEYCLOAK_ADMIN=$$(cat /run/secrets/keycloak_admin) && export KEYCLOAK_ADMIN_PASSWORD=$$(cat /run/secrets/keycloak_admin_password) && exec /opt/keycloak/bin/kc.sh start-dev"]
+    # Keycloak does not support _FILE env var suffix, so we read the secrets manually.
+    # The bootstrap admin is only created on an empty database; KEYCLOAK_ADMIN* is the name before Keycloak 26.
+    # "start" is production mode; docker-compose.override.yml switches back to start-dev locally.
+    entrypoint: ["/bin/bash", "-c", "export KC_BOOTSTRAP_ADMIN_USERNAME=$$(cat /run/secrets/keycloak_admin) KC_BOOTSTRAP_ADMIN_PASSWORD=$$(cat /run/secrets/keycloak_admin_password) && export KEYCLOAK_ADMIN=$$KC_BOOTSTRAP_ADMIN_USERNAME KEYCLOAK_ADMIN_PASSWORD=$$KC_BOOTSTRAP_ADMIN_PASSWORD && exec /opt/keycloak/bin/kc.sh start"]
     ports:
       - "8892:8080"
-    #command: start-dev
     networks:
       - my-network
     depends_on:
@@ -82,6 +85,7 @@ services:
 
   keycloak-db:
     image: postgres:15
+    restart: unless-stopped
     environment:
       POSTGRES_DB: keycloak
       POSTGRES_USER: keycloak

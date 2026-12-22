@@ -11,6 +11,8 @@ services:
       KeycloakAdmin__BaseUrl: http://keycloak:8080
 
   keycloak:
+    # Development mode locally; docker-compose.yml runs "start" (production mode).
+    entrypoint: ["/bin/bash", "-c", "export KC_BOOTSTRAP_ADMIN_USERNAME=$$(cat /run/secrets/keycloak_admin) KC_BOOTSTRAP_ADMIN_PASSWORD=$$(cat /run/secrets/keycloak_admin_password) && export KEYCLOAK_ADMIN=$$KC_BOOTSTRAP_ADMIN_USERNAME KEYCLOAK_ADMIN_PASSWORD=$$KC_BOOTSTRAP_ADMIN_PASSWORD && exec /opt/keycloak/bin/kc.sh start-dev"]
     environment:
       KC_HOSTNAME: http://localhost:8892
       KC_HTTP_ENABLED: "true"
