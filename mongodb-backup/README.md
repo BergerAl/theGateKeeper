@@ -77,9 +77,10 @@ The unit fails with exit code 1 if there is no good backup of today. The reason 
 above it. With exit code 2 there is a backup of today, but something needs your attention:
 
 - **`old backups could not be deleted`:** the next run tries again.
-- **`the backup of today is less than half the size of ...`:** check the data in Atlas. If data is missing, the older
-  files still have it, see "Restore for real". If you removed it on purpose, delete the older, larger files by hand.
-  The job then works as usual again.
+- **`the backup of today is less than half the size of ...`:** check the data in Atlas first and delete nothing before that.
+  - **Data was lost:** the larger, older files are the good ones. Keep them and follow "Restore for real".
+  - **You made the data smaller on purpose:** only then delete the larger, older files by hand. The job then works as
+    usual again.
 
 ## Restore test
 
@@ -163,10 +164,19 @@ Use this only when the data in Atlas is lost or damaged. Restore into another da
    `--drop` deletes each collection that is in the backup right before it is restored. Without it, documents that still
    exist keep their damaged content. Collections that are not in the backup stay as they are. If the command stops
    halfway, run it again.
-7. Start the backend and the timer again and check the app:
+7. Start the backend again and check the app:
 
    ```bash
    docker compose -f docker-compose.yml -f docker-compose.prod.yml start the-gate-keeper
+   ```
+
+   Only when the app shows the right data, replace the backup of today, which may contain the damaged data. If there is
+   no file of today, skip the first command. The log must show `result=success` before you start the timer again:
+
+   ```bash
+   sudo rm backups/mongodb/gateKeeper-<today>.archive.gz
+   sudo systemctl start mongodb-backup
+   sudo journalctl -u mongodb-backup | grep result= | tail -n 1
    sudo systemctl start mongodb-backup.timer
    ```
 
