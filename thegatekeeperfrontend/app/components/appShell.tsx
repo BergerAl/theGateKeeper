@@ -6,7 +6,7 @@ import { usePathname } from 'next/navigation';
 import { ThemeProvider } from '@mui/material';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import { setIsMobileDevice, setUsersOnline, updateAppConfig, updateUsersIfBlocked, setWheelTarget, clearWheelTarget } from '@/store/features/baseComponentsSlice';
-import { fetchAllUsers, domainUrlPrefix, healthCheck, fetchConfiguration, fetchCurrentVoteStandings, fetchGateKeeperInfo } from '@/store/backEndCalls';
+import { fetchAllUsers, domainUrlPrefix, fetchConfiguration, fetchCurrentVoteStandings, fetchGateKeeperInfo } from '@/store/backEndCalls';
 import { lightTheme, darkTheme, vibrantTheme } from '@/context/themes';
 import { FrontEndInfoDtoV1, GateKeeperAppInfoDtoV1, AppConfigurationDtoV1, DisplayedView } from '@/types';
 import { useAbilities } from '../common/abilities';
@@ -59,7 +59,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         if (window.innerWidth <= 768) {
             dispatch(setIsMobileDevice(true));
         }
-        dispatch(healthCheck());
         dispatch(fetchConfiguration());
         dispatch(fetchAllUsers());
         dispatch(fetchGateKeeperInfo());

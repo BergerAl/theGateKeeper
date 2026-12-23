@@ -19,6 +19,8 @@ export enum SnackBarStatus {
 export interface SnackBarState {
     text: string,
     status?: SnackBarStatus
+    /** Set for the message of the health check, which belongs to the GateKeeper page only. */
+    fromHealthCheck?: boolean
 }
 
 export interface ViewState {
@@ -78,6 +80,9 @@ export const viewStateSlice = createSlice({
         setSnackBarState: (state, action: PayloadAction<SnackBarState>) => {
             state.snackBarState = action.payload;
         },
+        dismissHealthMessage: (state) => {
+            if (state.snackBarState.fromHealthCheck) state.snackBarState = { text: '' };
+        },
         updateUsersIfBlocked: (state, action: PayloadAction<FrontEndInfoDtoV1[]>) => {
             action.payload.forEach(element => {
                 var playerIndex = state.frontEndInfo.findIndex(x => x.name == element.name)
@@ -116,10 +121,13 @@ export const viewStateSlice = createSlice({
             state.frontEndInfo = action.payload;
         });
         builder.addCase(fetchAllUsers.rejected, (state, action) => {
+            // The health check already explains why.
+            if (state.snackBarState.fromHealthCheck) return;
             state.snackBarState = { text: action.error.message!, status: SnackBarStatus.Error };
         });
         builder.addCase(healthCheck.rejected, (state, action) => {
-            state.snackBarState = { text: action.error.message!, status: SnackBarStatus.Error };
+            if (action.meta.aborted) return;
+            state.snackBarState = { text: action.error.message!, status: SnackBarStatus.Error, fromHealthCheck: true };
         });
         builder.addCase(voteForUser.fulfilled, (state, action) => {
             var playerIndex = state.frontEndInfo.findIndex(x => x.name == action.meta.arg)
@@ -172,7 +180,8 @@ export const {
     closeChartView,
     setUserNameSelection,
     setWheelTarget,
-    clearWheelTarget
+    clearWheelTarget,
+    dismissHealthMessage
 } = viewStateSlice.actions;
 
 export default viewStateSlice.reducer;
