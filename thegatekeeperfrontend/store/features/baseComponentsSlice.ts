@@ -44,6 +44,15 @@ function withNormalizedTabs(config: AppConfigurationDtoV1): AppConfigurationDtoV
     return { ...config, enabledTabs: normalizeEnabledTabs(config.enabledTabs) };
 }
 
+/** Compares by content. The end time is compared as a time, because browser and backend write the same moment differently. */
+function isSameConfiguration(a: AppConfigurationDtoV1, b: AppConfigurationDtoV1): boolean {
+    const comparable = (config: AppConfigurationDtoV1) => JSON.stringify(Object.entries({
+        ...config,
+        votingEndsAt: config.votingEndsAt ? Date.parse(config.votingEndsAt) : null,
+    }).sort(([x], [y]) => x.localeCompare(y)));
+    return comparable(a) === comparable(b);
+}
+
 export const initialState: ViewState = {
     actualSelectedPage: 0,
     snackBarState: { text: "", status: SnackBarStatus.Ok },
@@ -123,10 +132,16 @@ export const viewStateSlice = createSlice({
             state.snackBarState = { text: `Voting failed for ${action.meta.arg}`, status: SnackBarStatus.Error };
         });
         builder.addCase(fetchConfiguration.fulfilled, (state, action) => {
-            state.appConfiguration = withNormalizedTabs(action.payload);
+            // Runs again after every reconnect. A new object makes the admin page drop unsaved edits.
+            const config = withNormalizedTabs(action.payload);
+            if (!isSameConfiguration(state.appConfiguration, config)) {
+                state.appConfiguration = config;
+            }
             state.appConfigurationLoaded = true;
         });
         builder.addCase(fetchConfiguration.rejected, (state, action) => {
+            // A failed reload keeps the configuration that is already there.
+            if (state.appConfigurationLoaded) return;
             // Keep every page reachable when the configuration cannot be read: an empty list would hide all of them,
             // the public standings included. Each page still checks its own abilities.
             state.appConfiguration = { displayedView: DisplayedView.DefaultPage, votingDisabled: true, votingEndsAt: '', enabledTabs: [...allNavigationTabs], voteBlockCooldownSeconds: 0.5 };
