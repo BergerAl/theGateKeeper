@@ -4,21 +4,61 @@ Is an application for my friends and I where we can compare each other. The aim 
 
 ## Docker
 
+The app runs as two services, each with its own Dockerfile:
+
+| Service | Contains | Reachable |
+| --- | --- | --- |
+| `frontend` | nginx with the exported pages (`thegatekeeperfrontend/Dockerfile`, `nginx/conf/default.conf`); no secrets | Host port 8891 |
+| `the-gate-keeper` | API, live updates, Riot polling (`TheGatekeeper.Server/Dockerfile`) | Only through `frontend`, which passes on `/api` and `/backendUpdate` |
+
+The frontend image generates its TypeScript types from `TheGatekeeper.Contracts`, so after a change to the contracts
+build and deploy both services together.
+
 ### Development
 
 `docker-compose.override.yml` is automatically applied on top of `docker-compose.yml` by Docker Compose.
 
 ```bash
-docker compose up -d
+docker compose up -d --build
 ```
+
+The app is then at http://localhost:8891. The override also opens the backend itself on http://localhost:8893, for this PC
+only. The Next dev server and Swagger UI (http://localhost:8893/swagger) use that port:
+
+```bash
+cd thegatekeeperfrontend && npm run dev   # http://localhost:3000
+```
+
+Started from the IDE, the backend uses port 8893 as well, so stop its container first
+(`docker compose stop the-gate-keeper`).
 
 ### Production (Raspberry Pi)
 
-`docker-compose.prod.yml` must be explicitly provided.
+`docker-compose.prod.yml` must be explicitly provided. `--build` is needed after every `git pull`: without it Compose keeps
+using the images it has already built. A container is only replaced when its image changed.
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 ```
+
+If the Raspberry Pi runs out of memory while both images build at the same time, build them one after the other first, then
+run the command above:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml build the-gate-keeper
+docker compose -f docker-compose.yml -f docker-compose.prod.yml build frontend
+```
+
+#### Switching from the single container
+
+Up to December 2026 one container served pages and API. The command above also does the switch: `the-gate-keeper` gives up
+host port 8891 and the new `frontend` service takes it over. `secrets/`, `.env` and Keycloak do not change.
+
+- A reverse proxy that points at port 8891 of the Raspberry Pi needs no change. One that addresses the container by its
+  name must now use `frontend:8080` instead of `the-gate-keeper:8080`.
+- The proxy must still pass on WebSocket upgrades for `/backendUpdate`.
+- To go back, check out the previous commit and add `--remove-orphans` to the command, otherwise the `frontend` container
+  keeps port 8891.
 
 ### Keycloak version
 
@@ -51,9 +91,6 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compos
 
 Afterwards start without `docker-compose.restore.yml` as usual. `KEYCLOAK_VERSION` must be at least the version
 the dump was taken from.
-
-The backend container listens on port 8080 inside the container (it runs as a non-root user);
-the host port stays 8891, so a reverse proxy in front of it needs no change.
 
 ### Secrets
 
@@ -139,7 +176,7 @@ The tests start the real API pipeline in memory with test-signed tokens; MongoDB
 They do not need the secrets or a network connection.
 
 `.github/workflows/ci.yml` builds and tests the backend, checks NuGet and npm for known vulnerabilities,
-generates the contract types, builds the frontend and builds the Docker image (without pushing it).
+generates the contract types, builds the frontend and builds both Docker images (without pushing them).
 Dependabot (`.github/dependabot.yml`) opens weekly update PRs for NuGet, npm, Docker and the GitHub Actions.
 
 To build the frontend locally, generate the types first:
