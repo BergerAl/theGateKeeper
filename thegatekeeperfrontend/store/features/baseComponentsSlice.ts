@@ -19,7 +19,7 @@ export enum SnackBarStatus {
 export interface SnackBarState {
     text: string,
     status?: SnackBarStatus
-    /** Set for the message of the health check, which belongs to the GateKeeper page only. */
+    /** Set for the message of the health check, which does not belong on recipes and places. */
     fromHealthCheck?: boolean
 }
 
@@ -121,8 +121,6 @@ export const viewStateSlice = createSlice({
             state.frontEndInfo = action.payload;
         });
         builder.addCase(fetchAllUsers.rejected, (state, action) => {
-            // The health check already explains why.
-            if (state.snackBarState.fromHealthCheck) return;
             state.snackBarState = { text: action.error.message!, status: SnackBarStatus.Error };
         });
         builder.addCase(healthCheck.rejected, (state, action) => {

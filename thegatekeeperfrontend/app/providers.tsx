@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useTransition } from 'react';
+import React, { useCallback, useMemo, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { AuthProvider, AuthProviderProps } from 'react-oidc-context';
 import StoreProvider from './StoreProvider';
@@ -14,6 +14,7 @@ import { cleanAddressBar, safeReturnAddress } from './common/loginReturn';
 export default function Providers({ children }: { children: React.ReactNode }) {
     const router = useRouter();
     const [isReturning, startReturning] = useTransition();
+    const returnTo = useCallback((address: string) => startReturning(() => router.replace(address)), [router]);
 
     const oidcConfig = useMemo<AuthProviderProps>(() => ({
         authority: process.env.NEXT_PUBLIC_OIDC_AUTHORITY!,
@@ -24,18 +25,17 @@ export default function Providers({ children }: { children: React.ReactNode }) {
         loadUserInfo: true,
         onSigninCallback: (user: { state?: unknown } | void) => {
             const current = cleanAddressBar();
-            const returnTo = safeReturnAddress((user?.state as { returnTo?: unknown } | undefined)?.returnTo);
-            if (returnTo && returnTo !== current) {
-                startReturning(() => router.replace(returnTo));
+            const address = safeReturnAddress(user?.state);
+            if (address && address !== current) {
+                returnTo(address);
             }
         },
-    }), [router]);
+    }), [returnTo]);
 
     return (
         <StoreProvider>
             <AuthProvider {...oidcConfig}>
-                {/* The start page, where every login arrives, must not run its checks on the way to another page. */}
-                <AppShell>{isReturning ? null : children}</AppShell>
+                <AppShell isReturning={isReturning} returnTo={returnTo}>{children}</AppShell>
             </AuthProvider>
         </StoreProvider>
     );

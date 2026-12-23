@@ -51,6 +51,11 @@ export function isIndependentPage(pathname: string): boolean {
     return appRoutes.some(route => !route.tab && normalizePath(pathname).startsWith(route.path));
 }
 
+/** Recipes and places, which show nothing of the GateKeeper itself. */
+export function isCollectionsPage(pathname: string): boolean {
+    return appRoutes.some(route => route.requires === 'collections' && normalizePath(pathname).startsWith(route.path));
+}
+
 export function normalizePath(path: string): string {
     return path.endsWith('/') ? path : `${path}/`;
 }

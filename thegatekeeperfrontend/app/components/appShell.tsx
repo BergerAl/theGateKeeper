@@ -4,15 +4,17 @@ import React, { useEffect } from 'react';
 import * as signalR from '@microsoft/signalr';
 import { usePathname } from 'next/navigation';
 import { ThemeProvider } from '@mui/material';
+import { useAuth } from 'react-oidc-context';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
-import { setIsMobileDevice, setUsersOnline, updateAppConfig, updateUsersIfBlocked, setWheelTarget, clearWheelTarget } from '@/store/features/baseComponentsSlice';
+import { setIsMobileDevice, setUsersOnline, updateAppConfig, updateUsersIfBlocked, setWheelTarget, clearWheelTarget, setSnackBarState, SnackBarStatus } from '@/store/features/baseComponentsSlice';
 import { fetchAllUsers, domainUrlPrefix, fetchConfiguration, fetchCurrentVoteStandings, fetchGateKeeperInfo } from '@/store/backEndCalls';
 import { lightTheme, darkTheme, vibrantTheme } from '@/context/themes';
 import { FrontEndInfoDtoV1, GateKeeperAppInfoDtoV1, AppConfigurationDtoV1, DisplayedView } from '@/types';
 import { useAbilities } from '../common/abilities';
 import { endlessRetryPolicy, keepConnected } from '../common/liveConnection';
-import { cleanAddressBar } from '../common/loginReturn';
-import { isIndependentPage } from '../common/routes';
+import { cleanAddressBar, safeReturnAddress } from '../common/loginReturn';
+import { isCollectionsPage, isIndependentPage } from '../common/routes';
+import { useHealthCheck } from '../common/useHealthCheck';
 import ResponsiveAppBar from './appBar';
 import { ChartComponent } from './chartComponent';
 import { ControlPanel } from './controlPanel';
@@ -22,13 +24,21 @@ import { SimpleSnackbar } from './snackBar';
 import { SpinWheelModal } from './spinWheelModal';
 import './App.css';
 
+interface AppShellProps {
+    /** True while the app goes back to the address that started the login. */
+    isReturning: boolean;
+    returnTo: (address: string) => void;
+    children: React.ReactNode;
+}
+
 /**
  * Everything every page shares: the live connection, the initial data, the theme, the app bar and dialogs.
  * It stays mounted while the user switches pages, so the SignalR connection is not rebuilt on navigation.
  */
-export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+export const AppShell: React.FC<AppShellProps> = ({ isReturning, returnTo, children }) => {
     const dispatch = useAppDispatch();
     const pathname = usePathname();
+    const { error: authError } = useAuth();
     const theme = useAppSelector(state => state.userSlice.selectedTheme);
     const displayedView = useAppSelector(state => state.viewStateSlice.appConfiguration.displayedView);
     const wheelTarget = useAppSelector(state => state.viewStateSlice.wheelTarget);
@@ -65,10 +75,18 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         dispatch(fetchGateKeeperInfo());
     }, [dispatch]);
 
-    // A failed login skips onSigninCallback and would leave its parameters in the address.
+    // Every login arrives at the start page, also one that returns to recipes or places.
+    useHealthCheck(!loginPending && !isReturning && !isCollectionsPage(pathname));
+
+    // A failed login skips onSigninCallback: clean the address and go back here instead.
     useEffect(() => {
-        if (!loginPending) cleanAddressBar();
-    }, [loginPending]);
+        if (loginPending) return;
+        const current = cleanAddressBar();
+        if (authError?.source !== 'signinCallback') return;
+        dispatch(setSnackBarState({ text: 'The login did not finish. Please try again', status: SnackBarStatus.Warning }));
+        const address = safeReturnAddress((authError.innerError as { state?: unknown } | null)?.state);
+        if (address && address !== current) returnTo(address);
+    }, [authError, dispatch, loginPending, returnTo]);
 
     useEffect(() => {
         document.body.style.background = muiTheme.palette.background.paper;

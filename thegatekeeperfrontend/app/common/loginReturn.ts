@@ -25,12 +25,13 @@ export function cleanAddressBar(): string {
 }
 
 /**
- * The address to open after the login, or undefined when it is not a plain path on this site. The value is checked
- * after parsing too, because the parser drops tabs and line breaks and resolves dots: "/\t/evil" and "/.//evil" both
- * end up as "//evil", which is another site.
+ * The address to open after the login, from the state of loginReturnState. Undefined when it is not a path on this
+ * site. It is checked after parsing, because the parser drops tabs and line breaks, resolves dots and turns
+ * backslashes into slashes: "/\t/evil", "/.//evil" and "/\evil" all end up as "//evil", which is another site.
  */
-export function safeReturnAddress(returnTo: unknown): string | undefined {
-    if (typeof returnTo !== 'string' || !returnTo.startsWith('/') || returnTo.includes('\\')) return undefined;
+export function safeReturnAddress(loginState: unknown): string | undefined {
+    const returnTo = (loginState as { returnTo?: unknown } | null | undefined)?.returnTo;
+    if (typeof returnTo !== 'string' || !returnTo.startsWith('/')) return undefined;
     try {
         const url = new URL(returnTo, window.location.origin);
         if (url.origin !== window.location.origin || url.pathname.startsWith('//')) return undefined;
