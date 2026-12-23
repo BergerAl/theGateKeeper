@@ -18,8 +18,6 @@ import { useAppSelector } from '@/store/hooks';
 
 interface KeycloakUser {
     username: string;
-    firstName: string | null;
-    lastName: string | null;
 }
 
 interface KeycloakUserVote {
@@ -105,8 +103,6 @@ export const KeycloakUsersTab: React.FC<Props> = ({ accessToken, currentUsername
                     <TableHead>
                         <TableRow>
                             <TableCell>Username</TableCell>
-                            <TableCell>First Name</TableCell>
-                            <TableCell>Last Name</TableCell>
                             <TableCell align="center">Vote</TableCell>
                         </TableRow>
                     </TableHead>
@@ -114,8 +110,6 @@ export const KeycloakUsersTab: React.FC<Props> = ({ accessToken, currentUsername
                         {users.map(user => (
                             <TableRow key={user.username}>
                                 <TableCell>{user.username}</TableCell>
-                                <TableCell>{user.firstName ?? '—'}</TableCell>
-                                <TableCell>{user.lastName ?? '—'}</TableCell>
                                 <TableCell align="center">
                                     <Button
                                         variant="contained"

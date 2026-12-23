@@ -36,7 +36,7 @@ const AdminPanel = () => {
     const [wheelOptions, setWheelOptions] = React.useState<string[]>([]);
     const [newWheelOption, setNewWheelOption] = React.useState('');
     const [savingWheelOptions, setSavingWheelOptions] = React.useState(false);
-    const [keycloakUsers, setKeycloakUsers] = React.useState<{ username: string; firstName?: string; lastName?: string }[]>([]);
+    const [keycloakUsers, setKeycloakUsers] = React.useState<{ username: string }[]>([]);
     const [selectedWheelUser, setSelectedWheelUser] = React.useState('');
     const [openingWheel, setOpeningWheel] = React.useState(false);
 
@@ -54,7 +54,7 @@ const AdminPanel = () => {
             headers: { Authorization: `Bearer ${accessToken}` },
         })
             .then(r => r.ok ? r.json() : Promise.reject())
-            .then((data: { username: string; firstName?: string; lastName?: string }[]) => {
+            .then((data: { username: string }[]) => {
                 setKeycloakUsers(data);
                 if (data.length > 0) setSelectedWheelUser(prev => prev || data[0].username);
             })
@@ -314,9 +314,7 @@ const AdminPanel = () => {
                     >
                         {keycloakUsers.map(u => (
                             <MenuItem key={u.username} value={u.username}>
-                                {u.firstName && u.lastName
-                                    ? `${u.firstName} ${u.lastName} (${u.username})`
-                                    : u.username}
+                                {u.username}
                             </MenuItem>
                         ))}
                     </Select>
