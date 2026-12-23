@@ -1,7 +1,8 @@
 # Keep secrets, local state and build output out of the Docker build context.
-secrets/
+**/secrets/
+**/api_key
 backups/
-.env*
+**/.env*
 **/*.pem
 
 .git/
