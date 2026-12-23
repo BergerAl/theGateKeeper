@@ -22,7 +22,7 @@
     "react-custom-roulette": "^1.4.1",
     "react-dom": "^19.2.3",
     "react-oidc-context": "^3.3.0",
-    "react-redux": "^9.2.0"
+    "react-redux": "^9.3.2"
   },
   "devDependencies": {
     "@types/node": "^24.10.13",
