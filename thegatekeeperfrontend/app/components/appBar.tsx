@@ -30,7 +30,7 @@ import { usePushNotifications } from '../common/usePushNotifications';
 
 function ResponsiveAppBar() {
     const pathname = usePathname();
-    const { isAdmin } = useAbilities();
+    const { isAdmin, username } = useAbilities();
     const [anchorElNav, setAnchorElNav] = React.useState<null | HTMLElement>(null);
     const usersOnline = useAppSelector(state => state.viewStateSlice.appInfo.usersOnline)
     const [anchorEl, setAnchorEl] = React.useState<null | HTMLElement>(null);
@@ -240,7 +240,7 @@ function ResponsiveAppBar() {
                                     color="inherit"
                                 >
                                     <AccountCircle />
-                                    <Typography>{auth.user?.profile.name}</Typography>
+                                    <Typography>{username}</Typography>
                                 </IconButton>
                                 <Menu
                                     id="menu-appbar"
