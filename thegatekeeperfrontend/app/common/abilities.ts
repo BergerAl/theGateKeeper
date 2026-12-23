@@ -16,11 +16,13 @@ export interface Abilities {
     accessToken: string | undefined;
     /** Vote for registered users, see the user list and the voting results. */
     canUseMemberArea: boolean;
+    /** Recipes and places. Extend this rule for group members; menu and pages follow it. */
+    canUseCollections: boolean;
     /** Admin page: configuration, wheel, broadcasts, vote reset. */
     isAdmin: boolean;
 }
 
-export type Ability = 'member' | 'admin';
+export type Ability = 'member' | 'collections' | 'admin';
 
 interface TokenPayload {
     realm_access?: { roles?: unknown };
@@ -55,6 +57,7 @@ export function isAdminToken(token: string | undefined): boolean {
 export function hasAbility(abilities: Abilities, ability: Ability): boolean {
     switch (ability) {
         case 'member': return abilities.canUseMemberArea;
+        case 'collections': return abilities.canUseCollections;
         case 'admin': return abilities.isAdmin;
     }
 }
@@ -64,12 +67,16 @@ export function useAbilities(): Abilities {
     const accessToken = auth.user?.access_token;
     const username = auth.user?.profile?.preferred_username as string | undefined;
 
-    return useMemo(() => ({
-        isLoading: auth.isLoading,
-        isAuthenticated: auth.isAuthenticated,
-        username,
-        accessToken,
-        canUseMemberArea: auth.isAuthenticated,
-        isAdmin: auth.isAuthenticated && isAdminToken(accessToken),
-    }), [auth.isLoading, auth.isAuthenticated, username, accessToken]);
+    return useMemo(() => {
+        const isAdmin = auth.isAuthenticated && isAdminToken(accessToken);
+        return {
+            isLoading: auth.isLoading,
+            isAuthenticated: auth.isAuthenticated,
+            username,
+            accessToken,
+            canUseMemberArea: auth.isAuthenticated,
+            canUseCollections: isAdmin,
+            isAdmin,
+        };
+    }, [auth.isLoading, auth.isAuthenticated, username, accessToken]);
 }

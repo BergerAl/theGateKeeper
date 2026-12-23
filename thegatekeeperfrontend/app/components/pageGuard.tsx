@@ -18,13 +18,15 @@ interface PageGuardProps {
     requires?: Ability;
     /** The tab the admin can switch off; a switched-off page redirects to the first enabled one. */
     tab?: NavigationTab;
+    /** Shown above the login button. */
+    loginPrompt?: string;
     children: React.ReactNode;
 }
 
 /**
  * Shows a page only to users who may see it. This only hides UI: the backend enforces the same rules.
  */
-export const PageGuard: React.FC<PageGuardProps> = ({ requires, tab, children }) => {
+export const PageGuard: React.FC<PageGuardProps> = ({ requires, tab, loginPrompt = 'Please login to join the game', children }) => {
     const abilities = useAbilities();
     const auth = useAuth();
     const router = useRouter();
@@ -70,7 +72,7 @@ export const PageGuard: React.FC<PageGuardProps> = ({ requires, tab, children })
     if (requires && !abilities.isAuthenticated) {
         return (
             <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, mt: 4 }}>
-                <Typography color="primary">Please login to join the game</Typography>
+                <Typography color="primary">{loginPrompt}</Typography>
                 <Button variant="contained" onClick={() => auth.signinRedirect({ state: loginReturnState() })}>
                     Login
                 </Button>

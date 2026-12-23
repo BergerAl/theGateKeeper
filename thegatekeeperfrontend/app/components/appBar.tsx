@@ -22,7 +22,7 @@ import { useAppSelector } from '@/store/hooks';
 import { domainUrlPrefix } from '@/store/backEndCalls';
 import { useAbilities } from '../common/abilities';
 import { loginReturnState } from '../common/loginReturn';
-import { appRoutes, isTabEnabled, normalizePath } from '../common/routes';
+import { appRoutes, isInMenu, normalizePath } from '../common/routes';
 import { Tooltip } from '@mui/material';
 import ClickAwayListener from '@mui/material/ClickAwayListener';
 import { translateUsersOnline } from '../common/common';
@@ -31,7 +31,8 @@ import { usePushNotifications } from '../common/usePushNotifications';
 
 function ResponsiveAppBar() {
     const pathname = usePathname();
-    const { isAdmin, username } = useAbilities();
+    const abilities = useAbilities();
+    const { username, canUseCollections } = abilities;
     const [anchorElNav, setAnchorElNav] = React.useState<null | HTMLElement>(null);
     const usersOnline = useAppSelector(state => state.viewStateSlice.appInfo.usersOnline)
     const [anchorEl, setAnchorEl] = React.useState<null | HTMLElement>(null);
@@ -80,9 +81,7 @@ function ResponsiveAppBar() {
 
     const enabledTabs = useAppSelector(state => state.viewStateSlice.appConfiguration.enabledTabs);
 
-    // Member pages stay visible when logged out (they ask for a login); the admin page only shows for admins.
-    const navigationOptions = appRoutes.filter(route =>
-        isTabEnabled(route.tab, enabledTabs) && (route.requires !== 'admin' || isAdmin));
+    const navigationOptions = appRoutes.filter(route => isInMenu(route, enabledTabs, abilities));
     const isActive = (path: string) => normalizePath(pathname) === path;
     return (
         <>
@@ -97,7 +96,8 @@ function ResponsiveAppBar() {
                         href="/"
                         sx={{
                             mr: 2,
-                            display: { xs: 'none', md: 'flex' },
+                            // With recipes and places in the menu, the title only fits on wide screens.
+                            display: { xs: 'none', md: canUseCollections ? 'none' : 'flex', lg: 'flex' },
                             fontFamily: 'monospace',
                             fontWeight: 700,
                             letterSpacing: '.3rem',

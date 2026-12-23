@@ -12,6 +12,7 @@ import { FrontEndInfoDtoV1, GateKeeperAppInfoDtoV1, AppConfigurationDtoV1, Displ
 import { useAbilities } from '../common/abilities';
 import { endlessRetryPolicy, keepConnected } from '../common/liveConnection';
 import { cleanAddressBar } from '../common/loginReturn';
+import { isIndependentPage } from '../common/routes';
 import ResponsiveAppBar from './appBar';
 import { ChartComponent } from './chartComponent';
 import { ControlPanel } from './controlPanel';
@@ -74,8 +75,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         document.body.style.minHeight = '98vh';
     }, [muiTheme]);
 
-    // The admin can switch the whole app to the result page; the admin page itself stays reachable.
-    const showResultPage = displayedView == DisplayedView.ResultsPage && !pathname.startsWith('/admin');
+    // The admin can switch all GateKeeper pages to the result page.
+    const showResultPage = displayedView == DisplayedView.ResultsPage && !isIndependentPage(pathname);
 
     return (
         <ThemeProvider theme={muiTheme}>
