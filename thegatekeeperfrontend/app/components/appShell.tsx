@@ -33,8 +33,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     const muiTheme = theme === 'light' ? lightTheme : theme === 'dark' ? darkTheme : vibrantTheme;
 
     useEffect(() => {
+        // Only set in development (next.config.ts); in production the hub is on the same origin as the page.
+        const hubOrigin = process.env.NEXT_PUBLIC_HUB_ORIGIN ?? domainUrlPrefix();
         const connection = new signalR.HubConnectionBuilder()
-            .withUrl(`${domainUrlPrefix()}/backendUpdate`)
+            .withUrl(`${hubOrigin}/backendUpdate`)
             .withAutomaticReconnect()
             .build();
 

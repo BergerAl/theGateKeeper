@@ -10,6 +10,9 @@ module.exports = (phase, { defaultConfig }) => {
       env: {
         NEXT_PUBLIC_OIDC_AUTHORITY: "http://localhost:8892/realms/thegatekeeper",
         NEXT_PUBLIC_OIDC_REDIRECT_URI: "http://localhost:3000/",
+        // The dev server cannot proxy WebSockets, so SignalR talks to the backend directly
+        // (the Debug backend allows http://localhost:3000 via CORS).
+        NEXT_PUBLIC_HUB_ORIGIN: "http://localhost:8891",
       },
       devIndicators: false,
       trailingSlash: true,
@@ -19,10 +22,6 @@ module.exports = (phase, { defaultConfig }) => {
             source: '/api/:path*',
             destination: 'http://localhost:8891/api/:path*',
           },
-          {
-            source: '/backendUpdate/:path*',
-            destination: 'http://localhost:8891/backendUpdate/:path*',
-          }
         ];
       },
     }
