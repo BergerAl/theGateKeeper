@@ -6,10 +6,11 @@ import { usePathname } from 'next/navigation';
 import { ThemeProvider } from '@mui/material';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import { setIsMobileDevice, setUsersOnline, updateAppConfig, updateUsersIfBlocked, setWheelTarget, clearWheelTarget } from '@/store/features/baseComponentsSlice';
-import { fetchAllUsers, domainUrlPrefix, healthCheck, fetchConfiguration, fetchGateKeeperInfo } from '@/store/backEndCalls';
+import { fetchAllUsers, domainUrlPrefix, healthCheck, fetchConfiguration, fetchCurrentVoteStandings, fetchGateKeeperInfo } from '@/store/backEndCalls';
 import { lightTheme, darkTheme, vibrantTheme } from '@/context/themes';
 import { FrontEndInfoDtoV1, GateKeeperAppInfoDtoV1, AppConfigurationDtoV1, DisplayedView } from '@/types';
 import { useAbilities } from '../common/abilities';
+import { endlessRetryPolicy, keepConnected } from '../common/liveConnection';
 import ResponsiveAppBar from './appBar';
 import { ChartComponent } from './chartComponent';
 import { ControlPanel } from './controlPanel';
@@ -37,7 +38,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         const hubOrigin = process.env.NEXT_PUBLIC_HUB_ORIGIN ?? domainUrlPrefix();
         const connection = new signalR.HubConnectionBuilder()
             .withUrl(`${hubOrigin}/backendUpdate`)
-            .withAutomaticReconnect()
+            .withAutomaticReconnect(endlessRetryPolicy)
             .build();
 
         connection.on("ReceiveFrontEndInfo", (frontEndInfo: FrontEndInfoDtoV1[]) => dispatch(updateUsersIfBlocked(frontEndInfo)));
@@ -45,10 +46,12 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         connection.on("UsersOnline", (usersOnline: GateKeeperAppInfoDtoV1) => dispatch(setUsersOnline(usersOnline)));
         connection.on("OpenWheelFor", (target: string) => dispatch(setWheelTarget(target)));
 
-        connection.start().catch(err => console.error('Error starting connection:', err));
-        return () => {
-            connection.stop();
-        };
+        return keepConnected(connection, () => {
+            dispatch(fetchConfiguration());
+            dispatch(fetchAllUsers());
+            dispatch(fetchGateKeeperInfo());
+            dispatch(fetchCurrentVoteStandings());
+        });
     }, [dispatch]);
 
     useEffect(() => {
