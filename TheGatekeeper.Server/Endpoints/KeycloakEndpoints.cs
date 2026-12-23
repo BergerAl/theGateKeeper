@@ -7,7 +7,7 @@ using TheGateKeeper.Server.UserVotes;
 
 namespace TheGateKeeper.Server.Endpoints
 {
-    public record KeycloakUserDto(string Username, string? FirstName, string? LastName);
+    public record KeycloakUserDto(string Username);
 
     public static class KeycloakEndpoints
     {
@@ -45,7 +45,7 @@ namespace TheGateKeeper.Server.Endpoints
                 var users = await keycloak.GetUsersAsync(cancellationToken).ConfigureAwait(false);
                 return Results.Ok(users
                     .Where(u => u.Enabled)
-                    .Select(u => new KeycloakUserDto(u.Username, u.FirstName, u.LastName)));
+                    .Select(u => new KeycloakUserDto(u.Username)));
             }
             catch (Exception ex) when (IsKeycloakFailure(ex, cancellationToken))
             {

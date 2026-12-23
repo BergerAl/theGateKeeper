@@ -7,7 +7,10 @@ using TheGateKeeper.Server.Logging;
 
 namespace TheGateKeeper.Server.Keycloak
 {
-    internal sealed record KeycloakUser(string Id, string Username, string? FirstName, string? LastName, bool Enabled);
+    /// <summary>
+    /// A realm user. Real names are deliberately not read: the app shows and needs only the username.
+    /// </summary>
+    internal sealed record KeycloakUser(string Id, string Username, bool Enabled);
 
     internal interface IKeycloakAdminClient
     {
@@ -78,7 +81,7 @@ namespace TheGateKeeper.Server.Keycloak
             var users = await response.Content.ReadFromJsonAsync<List<UserRepresentation>>(cancellationToken).ConfigureAwait(false) ?? [];
             return users
                 .Where(u => !string.IsNullOrWhiteSpace(u.Id) && !string.IsNullOrWhiteSpace(u.Username))
-                .Select(u => new KeycloakUser(u.Id!, u.Username!, u.FirstName, u.LastName, u.Enabled ?? true))
+                .Select(u => new KeycloakUser(u.Id!, u.Username!, u.Enabled ?? true))
                 .ToList();
         }
 
@@ -142,12 +145,6 @@ namespace TheGateKeeper.Server.Keycloak
 
             [JsonPropertyName("username")]
             public string? Username { get; init; }
-
-            [JsonPropertyName("firstName")]
-            public string? FirstName { get; init; }
-
-            [JsonPropertyName("lastName")]
-            public string? LastName { get; init; }
 
             [JsonPropertyName("enabled")]
             public bool? Enabled { get; init; }

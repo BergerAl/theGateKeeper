@@ -12,9 +12,9 @@ public sealed class VotingAndWheelEndpointTests
 {
     private static readonly KeycloakUser[] Users =
     [
-        new("id-alice", "alice", "Alice", null, Enabled: true),
-        new("id-bob", "bob", "Bob", null, Enabled: true),
-        new("id-carol", "carol", null, null, Enabled: false),
+        new("id-alice", "alice", Enabled: true),
+        new("id-bob", "bob", Enabled: true),
+        new("id-carol", "carol", Enabled: false),
     ];
 
     private static GateKeeperApiFactory CreateFactory()
@@ -107,6 +107,25 @@ public sealed class VotingAndWheelEndpointTests
         var response = await client.PostAsync("/api/keycloak/users/bob/vote", content: null);
 
         Assert.AreEqual(HttpStatusCode.BadGateway, response.StatusCode);
+    }
+
+    [TestMethod]
+    public async Task GetUsers_ReturnsOnlyUsernamesOfEnabledUsers()
+    {
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient(TestTokens.User("alice"));
+
+        var response = await client.GetAsync("/api/keycloak/users");
+
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        using var body = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var users = body.RootElement.EnumerateArray().ToList();
+        CollectionAssert.AreEqual(
+            new[] { "alice", "bob" },
+            users.Select(u => u.GetProperty("username").GetString()).ToArray());
+        Assert.IsTrue(
+            users.All(u => u.EnumerateObject().Select(p => p.Name).SequenceEqual(new[] { "username" })),
+            "Each user must carry the username and nothing else.");
     }
 
     [TestMethod]
