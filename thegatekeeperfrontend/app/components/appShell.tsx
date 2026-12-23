@@ -11,6 +11,7 @@ import { lightTheme, darkTheme, vibrantTheme } from '@/context/themes';
 import { FrontEndInfoDtoV1, GateKeeperAppInfoDtoV1, AppConfigurationDtoV1, DisplayedView } from '@/types';
 import { useAbilities } from '../common/abilities';
 import { endlessRetryPolicy, keepConnected } from '../common/liveConnection';
+import { cleanAddressBar } from '../common/loginReturn';
 import ResponsiveAppBar from './appBar';
 import { ChartComponent } from './chartComponent';
 import { ControlPanel } from './controlPanel';
@@ -30,7 +31,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     const theme = useAppSelector(state => state.userSlice.selectedTheme);
     const displayedView = useAppSelector(state => state.viewStateSlice.appConfiguration.displayedView);
     const wheelTarget = useAppSelector(state => state.viewStateSlice.wheelTarget);
-    const { username, accessToken } = useAbilities();
+    const { isLoading: loginPending, username, accessToken } = useAbilities();
     const muiTheme = theme === 'light' ? lightTheme : theme === 'dark' ? darkTheme : vibrantTheme;
 
     useEffect(() => {
@@ -63,6 +64,11 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         dispatch(fetchAllUsers());
         dispatch(fetchGateKeeperInfo());
     }, [dispatch]);
+
+    // A failed login skips onSigninCallback and would leave its parameters in the address.
+    useEffect(() => {
+        if (!loginPending) cleanAddressBar();
+    }, [loginPending]);
 
     useEffect(() => {
         document.body.style.background = muiTheme.palette.background.paper;

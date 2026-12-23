@@ -21,6 +21,7 @@ import { usePathname } from 'next/navigation';
 import { useAppSelector } from '@/store/hooks';
 import { domainUrlPrefix } from '@/store/backEndCalls';
 import { useAbilities } from '../common/abilities';
+import { loginReturnState } from '../common/loginReturn';
 import { appRoutes, isTabEnabled, normalizePath } from '../common/routes';
 import { Tooltip } from '@mui/material';
 import ClickAwayListener from '@mui/material/ClickAwayListener';
@@ -271,7 +272,7 @@ function ResponsiveAppBar() {
                                             <MenuItem onClick={() => auth.signoutRedirect({ post_logout_redirect_uri: window.location.origin })}>Logout</MenuItem>
                                         </span>
                                     ) : (
-                                        <MenuItem onClick={() => auth.signinRedirect({ state: { returnTo: pathname } })}>Login</MenuItem>
+                                        <MenuItem onClick={() => auth.signinRedirect({ state: loginReturnState() })}>Login</MenuItem>
                                     )}
                                 </Menu>
                             </div>

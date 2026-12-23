@@ -9,6 +9,7 @@ import CircularProgress from '@mui/material/CircularProgress';
 import Typography from '@mui/material/Typography';
 import { useAppSelector } from '@/store/hooks';
 import { Ability, hasAbility, useAbilities } from '../common/abilities';
+import { loginReturnState } from '../common/loginReturn';
 import { fallbackRoute, isTabEnabled, normalizePath } from '../common/routes';
 import { NavigationTab } from '@/store/features/userSlice';
 
@@ -70,7 +71,7 @@ export const PageGuard: React.FC<PageGuardProps> = ({ requires, tab, children })
         return (
             <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, mt: 4 }}>
                 <Typography color="primary">Please login to join the game</Typography>
-                <Button variant="contained" onClick={() => auth.signinRedirect({ state: { returnTo: pathname } })}>
+                <Button variant="contained" onClick={() => auth.signinRedirect({ state: loginReturnState() })}>
                     Login
                 </Button>
             </Box>

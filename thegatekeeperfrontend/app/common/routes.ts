@@ -41,8 +41,3 @@ export function fallbackRoute(enabledTabs: string[] | undefined, canOpen: (route
 export function normalizePath(path: string): string {
     return path.endsWith('/') ? path : `${path}/`;
 }
-
-/** Only same-site paths, so a login return address can never send the user to another site. */
-export function isSafeReturnPath(path: unknown): path is string {
-    return typeof path === 'string' && path.startsWith('/') && !path.startsWith('//') && !path.startsWith('/\\');
-}
