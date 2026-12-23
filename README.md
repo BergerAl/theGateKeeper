@@ -63,6 +63,7 @@ Every file below must exist in `./secrets/` (one value per file, no quotes):
 | --- | --- |
 | `api_key` | Riot API key. Read at startup: after replacing it, restart the backend container. |
 | `mongoDbConnectionString`, `mongoDbUser`, `mongoDbPassword` | MongoDB Atlas |
+| `mongoDbBackupUser`, `mongoDbBackupPassword` | Read-only Atlas user of the nightly backup (see below); the backend does not use them |
 | `discordWebhook` | Discord notifications |
 | `vapid_public_key`, `vapid_private_key`, `vapid_subject` | Web push |
 | `keycloak_backend_client_secret` | Secret of the Keycloak client `thegatekeeper-backend` (see below) |
@@ -83,7 +84,8 @@ Give each container read access through its group, without making the files worl
 cd secrets
 # backend
 sudo chown root:1654 api_key mongoDbConnectionString mongoDbUser mongoDbPassword discordWebhook \
-  vapid_public_key vapid_private_key vapid_subject keycloak_backend_client_secret
+  vapid_public_key vapid_private_key vapid_subject keycloak_backend_client_secret \
+  mongoDbBackupUser mongoDbBackupPassword
 # Keycloak (its user is in group 0)
 sudo chown root:0 keycloak_admin keycloak_admin_password
 sudo chmod 640 *
@@ -96,6 +98,75 @@ docker compose exec the-gate-keeper sh -c 'for f in /run/secrets/*; do [ -r "$f"
 ```
 
 On Windows (Docker Desktop) the files are readable for every container and nothing needs to change.
+
+## MongoDB backup
+
+Every night at 03:30 (Europe/Berlin) a systemd timer on the Raspberry Pi runs `mongodb-backup/backup.sh`. It dumps the
+whole `gateKeeper` database from Atlas into `backups/mongodb/gateKeeper-<date>.archive.gz`.
+
+- **Kept files:** the last three nights and the last three Sundays, at most six files. A Sunday can be one of the last
+  three nights, then there are fewer. Missing nights do not count, so old files stay until newer ones replace them.
+- **Safe order:** the dump goes to a temporary file, is checked, and only then gets its name. Older files are deleted
+  after that. A failed or incomplete dump changes nothing.
+- **Missed nights:** the job also runs ten minutes after every start of the Raspberry Pi. A second run on the same day
+  replaces the file of that day.
+- **Failure message:** when the job fails, hangs or cannot start, systemd runs `mongodb-backup/notify-failure.sh`, which
+  posts to the channel of the secret `discordWebhook`. If the secret is empty, the failure is only in the system log.
+  Without an internet connection it keeps trying for 20 hours. While the Raspberry Pi is off, no message can arrive.
+
+Only files named like above in `backups/mongodb/` are ever deleted, so the Keycloak dump is safe.
+
+### Set it up on the Raspberry Pi
+
+1. In Atlas, open *Database Access* → *Add New Database User*. Choose password authentication, remove the default
+   built-in role, and under *Specific Privileges* add the role `read` for the database `gateKeeper` with an empty
+   collection. Do not give it any other role.
+2. Put the name and the password of this user into `secrets/mongoDbBackupUser` and `secrets/mongoDbBackupPassword`
+   and set the file permissions as described above. The host comes from `mongoDbConnectionString`.
+3. In the folder of this repository, download the image and install the job:
+
+   ```bash
+   docker compose -f docker-compose.backup.yml pull mongodb-backup
+   for unit in mongodb-backup.service mongodb-backup-failed.service mongodb-backup.timer; do
+     sed "s|@REPO@|$PWD|" "mongodb-backup/systemd/$unit" | sudo tee "/etc/systemd/system/$unit" > /dev/null
+   done
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now mongodb-backup.timer
+   ```
+
+   If the Raspberry Pi has been running for more than ten minutes, this also starts the first backup.
+4. Check the result:
+
+   ```bash
+   sudo systemctl start mongodb-backup   # runs a backup now and waits for it
+   journalctl -u mongodb-backup -n 20    # ends with "stored backups/mongodb/..."
+   sudo ls -l backups/mongodb
+   systemctl list-timers mongodb-backup.timer
+   ```
+
+5. Check that a message reaches Discord. This posts a test message saying that the job could not start or was aborted:
+   `sudo systemctl start mongodb-backup-failed`
+
+Repeat step 3 if you move the repository folder. Start the job through `systemctl`, not through the script directly:
+only then you get a message when it fails.
+
+### Restore test
+
+A backup counts only after it was restored once. The test restores into an empty MongoDB in a temporary container,
+as database `gateKeeper_restore_test`. The container has no network and no credentials, so it cannot change Atlas.
+
+```bash
+sudo mongodb-backup/restore-test.sh                                                  # newest backup
+sudo mongodb-backup/restore-test.sh backups/mongodb/gateKeeper-2026-12-20.archive.gz # a certain one
+```
+
+It prints the number of documents per collection. Compare them with *Browse Collections* in Atlas. The container is
+deleted afterwards.
+
+The test starts a MongoDB server, which the backup itself does not need. MongoDB 5.0 and newer does not run on a
+Raspberry Pi 4, and version 8.0 is reported to crash on some Raspberry Pi 5 systems. If it does not start, copy the
+backup file to your PC and run the same script there, on Windows in Git Bash with Docker Desktop (without `sudo`).
+`MONGO_RESTORE_TEST_IMAGE=mongo:<version>` selects another image. Use the major version that Atlas shows, or newer.
 
 ## Keycloak setup
 
@@ -138,7 +209,13 @@ dotnet test --solution TheGatekeeper.sln
 The tests start the real API pipeline in memory with test-signed tokens; MongoDB, Keycloak and Riot are substitutes.
 They do not need the secrets or a network connection.
 
-`.github/workflows/ci.yml` builds and tests the backend, checks NuGet and npm for known vulnerabilities,
+```sh
+python3 -m unittest discover -s mongodb-backup/tests
+```
+
+These tests cover the backup scripts on Linux, with stubs for Docker, `mongodump`, systemd and Discord.
+
+`.github/workflows/ci.yml` builds and tests the backend, tests the backup scripts, checks NuGet and npm for known vulnerabilities,
 generates the contract types, builds the frontend and builds the Docker image (without pushing it).
 Dependabot (`.github/dependabot.yml`) opens weekly update PRs for NuGet, npm, Docker and the GitHub Actions.
 
