@@ -4,7 +4,7 @@ using TheGatekeeper.Contracts;
 
 namespace TheGateKeeper.Server.RiotsApiService
 {
-    public class RiotApi : IRiotApi
+    internal sealed class RiotApi : IRiotApi
     {
         private readonly ILogger _logger;
         private readonly IMongoCollection<PlayerDaoV1> _collection;

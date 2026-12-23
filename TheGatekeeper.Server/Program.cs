@@ -59,26 +59,38 @@ builder.Services.AddOptions<KeycloakAdminConfig>()
     .ValidateOnStart();
 builder.Services.AddSingleton<IKeycloakAdminClient, KeycloakAdminClient>();
 builder.Services.AddOptions<VapidConfig>()
-    .BindConfiguration(VapidConfig.SectionName);
+    .BindConfiguration(VapidConfig.SectionName)
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
 builder.Services.AddOptions<RiotConfig>()
-    .BindConfiguration(RiotConfig.SectionName);
+    .BindConfiguration(RiotConfig.SectionName)
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
 builder.Services.AddOptions<DiscordConfig>()
-    .BindConfiguration(DiscordConfig.SectionName);
+    .BindConfiguration(DiscordConfig.SectionName)
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
 builder.Services.AddOptions<MongoDbConfig>()
-    .BindConfiguration(MongoDbConfig.SectionName);
-#if DEBUG
-builder.Services.AddCors(options =>
+    .BindConfiguration(MongoDbConfig.SectionName)
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
+
+// The Next dev server (port 3000) calls the API and the SignalR hub across origins. This depends on the
+// environment, not the build: the Docker image is a Release build but runs as Development locally.
+const string DevFrontendCorsPolicy = "DevFrontend";
+if (builder.Environment.IsDevelopment())
 {
-    options.AddPolicy("_myAllowSpecificOrigins",
-        builder =>
+    builder.Services.AddCors(options =>
+    {
+        options.AddPolicy(DevFrontendCorsPolicy, policy =>
         {
-            builder.WithOrigins("http://localhost:3000", "https://localhost:3000")
-                   .AllowAnyHeader()
-                   .AllowAnyMethod()
-                   .AllowCredentials();
+            policy.WithOrigins("http://localhost:3000", "https://localhost:3000")
+                  .AllowAnyHeader()
+                  .AllowAnyMethod()
+                  .AllowCredentials();
         });
-});
-#endif
+    });
+}
 builder.Services.AddSingleton<IMongoClient>(sp =>
 {
     var mongo = sp.GetRequiredService<IOptions<MongoDbConfig>>().Value;
@@ -124,10 +136,8 @@ if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
     app.UseSwaggerUI(options => options.SwaggerEndpoint("/openapi/v1.json", "TheGateKeeper API"));
+    app.UseCors(DevFrontendCorsPolicy);
 }
-#if DEBUG
-app.UseCors("_myAllowSpecificOrigins");
-#endif
 
 app.MapHealthChecks("/api/health", new HealthCheckOptions
 {

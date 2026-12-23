@@ -20,5 +20,5 @@ public class AppConfigurationDtoV1
     public double VoteBlockCooldownSeconds { get; set; } = 0.5;
 
     [JsonPropertyName("enabledTabs")]
-    public List<string> EnabledTabs { get; set; } = ["LeagueStandings", "Results", "Users", "UserVotings"];
+    public List<string> EnabledTabs { get; set; } = ["LeagueStandings", "Results", "Users", "ResultsVoting"];
 }

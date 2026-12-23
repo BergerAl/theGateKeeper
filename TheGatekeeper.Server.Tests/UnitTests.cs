@@ -174,3 +174,44 @@ public sealed class UserVoteRepositoryTests
         StringAssert.Contains(rendered, "\"Username\" : \"bob\"");
     }
 }
+
+[TestClass]
+public sealed class ConfigValidationTests
+{
+    private static List<System.ComponentModel.DataAnnotations.ValidationResult> Validate(object config)
+    {
+        var results = new List<System.ComponentModel.DataAnnotations.ValidationResult>();
+        System.ComponentModel.DataAnnotations.Validator.TryValidateObject(
+            config, new System.ComponentModel.DataAnnotations.ValidationContext(config), results, validateAllProperties: true);
+        return results;
+    }
+
+    [TestMethod]
+    [DataRow("", "", "")]
+    [DataRow("public", "private", "mailto:dev@example.com")]
+    public void VapidConfig_AllOrNothing_IsValid(string publicKey, string privateKey, string subject)
+    {
+        var config = new TheGateKeeper.Server.Configuration.VapidConfig { PublicKey = publicKey, PrivateKey = privateKey, Subject = subject };
+
+        Assert.AreEqual(0, Validate(config).Count);
+    }
+
+    [TestMethod]
+    [DataRow("public", "", "")]
+    [DataRow("public", "private", "")]
+    [DataRow("", "", "mailto:dev@example.com")]
+    public void VapidConfig_PartlySet_IsInvalid(string publicKey, string privateKey, string subject)
+    {
+        var config = new TheGateKeeper.Server.Configuration.VapidConfig { PublicKey = publicKey, PrivateKey = privateKey, Subject = subject };
+
+        Assert.AreEqual(1, Validate(config).Count);
+    }
+
+    [TestMethod]
+    public void MongoDbConfig_WithoutPassword_IsInvalid()
+    {
+        var config = new TheGateKeeper.Server.Configuration.MongoDbConfig { ConnectionString = "cluster.example.net", User = "user", Password = "" };
+
+        Assert.AreEqual(1, Validate(config).Count);
+    }
+}

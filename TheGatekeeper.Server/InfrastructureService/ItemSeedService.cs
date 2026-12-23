@@ -3,7 +3,7 @@ using TheGateKeeper.Server.Logging;
 
 namespace TheGateKeeper.Server.InfrastructureService
 {
-    public class ItemSeedService : IHostedService
+    internal sealed class ItemSeedService : IHostedService
     {
         private readonly ILogger<ItemSeedService> _logger;
         private readonly IMongoDatabase _database;

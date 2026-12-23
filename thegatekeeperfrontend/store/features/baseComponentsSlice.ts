@@ -8,6 +8,7 @@ import {
     DisplayedView,
     GateKeeperInformationDtoV1
 } from '../../types';
+import { allNavigationTabs, normalizeEnabledTabs } from './navigationTab';
 
 export enum SnackBarStatus {
     Ok,
@@ -36,6 +37,11 @@ export interface ViewState {
     isDeviceMobile: boolean
     appInfo: GateKeeperAppInfoDtoV1
     wheelTarget: string | null
+}
+
+/** A configuration from the backend, with legacy tab names renamed. */
+function withNormalizedTabs(config: AppConfigurationDtoV1): AppConfigurationDtoV1 {
+    return { ...config, enabledTabs: normalizeEnabledTabs(config.enabledTabs) };
 }
 
 export const initialState: ViewState = {
@@ -72,7 +78,7 @@ export const viewStateSlice = createSlice({
             });
         },
         updateAppConfig: (state, action: PayloadAction<AppConfigurationDtoV1>) => {
-            state.appConfiguration = action.payload
+            state.appConfiguration = withNormalizedTabs(action.payload)
             state.appConfigurationLoaded = true
         },
         setIsMobileDevice: (state, action: PayloadAction<boolean>) => {
@@ -117,15 +123,17 @@ export const viewStateSlice = createSlice({
             state.snackBarState = { text: `Voting failed for ${action.meta.arg}`, status: SnackBarStatus.Error };
         });
         builder.addCase(fetchConfiguration.fulfilled, (state, action) => {
-            state.appConfiguration = action.payload;
+            state.appConfiguration = withNormalizedTabs(action.payload);
             state.appConfigurationLoaded = true;
         });
         builder.addCase(fetchConfiguration.rejected, (state, action) => {
-            state.appConfiguration = { displayedView: DisplayedView.DefaultPage, votingDisabled: true, votingEndsAt: '', enabledTabs: [], voteBlockCooldownSeconds: 0.5 };
+            // Keep every page reachable when the configuration cannot be read: an empty list would hide all of them,
+            // the public standings included. Each page still checks its own abilities.
+            state.appConfiguration = { displayedView: DisplayedView.DefaultPage, votingDisabled: true, votingEndsAt: '', enabledTabs: [...allNavigationTabs], voteBlockCooldownSeconds: 0.5 };
             state.appConfigurationLoaded = true;
         });
         builder.addCase(updateConfiguration.fulfilled, (state, action) => {
-            state.appConfiguration = action.meta.arg.appConfig;
+            state.appConfiguration = withNormalizedTabs(action.meta.arg.appConfig);
             state.appConfigurationLoaded = true;
         });
         builder.addCase(updateConfiguration.rejected, (state, action) => {

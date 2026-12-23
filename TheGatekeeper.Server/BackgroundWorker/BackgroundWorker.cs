@@ -63,12 +63,13 @@ namespace TheGateKeeper.Server.BackgroundWorker
                     var players = await _playersCollection.Find(_ => true).ToListAsync(stoppingToken);
                     foreach (var player in players)
                     {
-                        // One failing player must not stop the update of all following players.
+                        // One failing player must not stop the update of all following players. An HttpClient
+                        // timeout is a TaskCanceledException too, so only a shutdown may end the round here.
                         try
                         {
                             await UpdatePlayerAsync(player, stoppingToken);
                         }
-                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
                         {
                             _logger.PlayerUpdateFailed(player.UserName, ex);
                         }
@@ -344,6 +345,12 @@ namespace TheGateKeeper.Server.BackgroundWorker
         private async Task NotifyDiscord(List<(int OriginalIndex, int NewIndex, StandingsDtoV1 Item)> swappedPlayers, CancellationToken stoppingToken)
         {
 #if !DEBUG
+            if (string.IsNullOrWhiteSpace(_webhookUrl))
+            {
+                // No webhook configured: Discord messages are off.
+                return;
+            }
+
             var returnMessage = "";
             foreach (var (OriginalIndex, NewIndex, Item) in swappedPlayers)
             {
@@ -399,6 +406,11 @@ namespace TheGateKeeper.Server.BackgroundWorker
                 var newUpdate = Builders<GateKeeperInformationDaoV1>.Update.Set(doc => doc.GameId, spectatorDto?.gameId ?? 0);
                 await _gateKeeperCollection.UpdateOneAsync(emptyFilter, newUpdate);
 
+                if (string.IsNullOrWhiteSpace(_webhookUrl))
+                {
+                    return;
+                }
+
                 var payload = new
                 {
                     content = $"The Gate Keeper is actual live in a game and need support by @everyone",
@@ -410,9 +422,9 @@ namespace TheGateKeeper.Server.BackgroundWorker
 
                 await _discordClient.PostAsync(_webhookUrl, contentData, stoppingToken);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
-                // Logged only: a failing notification must not skip the standings comparison that follows.
+                // Logged only: a failing notification (a timeout included) must not skip the standings comparison that follows.
                 _logger.DiscordMessageFailed(ex);
             }
 #else
@@ -445,9 +457,13 @@ namespace TheGateKeeper.Server.BackgroundWorker
 
             int total = 0;
             if (tierPoints.TryGetValue(tier, out var tPoints))
+            {
                 total += tPoints;
+            }
             if (rankPoints.TryGetValue(rank, out var rPoints))
+            {
                 total += rPoints;
+            }
 
             total += leaguePoints;
             return total;

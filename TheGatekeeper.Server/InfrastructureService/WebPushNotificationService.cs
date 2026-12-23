@@ -98,7 +98,10 @@ namespace TheGateKeeper.Server.InfrastructureService
         {
             var filter = Builders<PushSubscriptionDaoV1>.Filter.Eq(s => s.UserId, userId);
             var sub = await _subscriptions.Find(filter).FirstOrDefaultAsync().ConfigureAwait(false);
-            if (sub is null) return;
+            if (sub is null)
+            {
+                return;
+            }
             await SendToSubscriptionAsync(sub, title, body, icon).ConfigureAwait(false);
         }
 

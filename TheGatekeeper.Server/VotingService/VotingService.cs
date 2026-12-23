@@ -6,7 +6,7 @@ using TheGatekeeper.Contracts;
 
 namespace TheGateKeeper.Server.VotingService
 {
-    public class VotingService : IVotingService
+    internal sealed class VotingService : IVotingService
     {
         private static readonly TimeSpan VoteCooldown = TimeSpan.FromSeconds(30);
         private readonly ILogger<VotingService> _logger;

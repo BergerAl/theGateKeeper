@@ -13,7 +13,7 @@ namespace TheGateKeeper.Server.AppControl
         Task<GateKeeperInformationDtoV1> GetGateKeeperInformation();
     }
 
-    public class AppControl : IAppControl
+    internal sealed class AppControl : IAppControl
     {
         private readonly ILogger<AppControl> _logger;
         private readonly IMongoCollection<AppConfigurationDaoV1> _appConfiguration;
@@ -65,9 +65,13 @@ namespace TheGateKeeper.Server.AppControl
 
                 // Notify subscribers when voting state changes
                 if (existingConfig.VotingDisabled && !appConfigurationDto.VotingDisabled)
+                {
                     await _pushService.SendNotificationToAllAsync("The GateKeeper", "Voting has started! Cast your vote now.");
+                }
                 else if (!existingConfig.VotingDisabled && appConfigurationDto.VotingDisabled)
+                {
                     await _pushService.SendNotificationToAllAsync("The GateKeeper", "Voting has ended.");
+                }
 
                 try
                 {

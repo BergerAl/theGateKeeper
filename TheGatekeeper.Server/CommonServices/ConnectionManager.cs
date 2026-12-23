@@ -12,7 +12,7 @@ namespace TheGateKeeper.Server.ConnectionManager
     /// <summary>
     /// Counts the open SignalR connections. SignalR calls it from many threads at once, so it must be thread-safe.
     /// </summary>
-    public class ConnectionManager : IConnectionManager
+    internal sealed class ConnectionManager : IConnectionManager
     {
         private readonly ConcurrentDictionary<string, byte> _connections = new();
 

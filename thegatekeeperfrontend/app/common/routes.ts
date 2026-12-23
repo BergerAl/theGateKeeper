@@ -20,16 +20,13 @@ export const appRoutes: AppRoute[] = [
     { path: '/admin/', label: 'Admin', requires: 'admin' },
 ];
 
-// The backend default writes "UserVotings" while the frontend tab value is "ResultsVoting"; accept both.
-const tabAliases: Partial<Record<NavigationTab, string[]>> = {
-    [NavigationTab.UserVotings]: ['UserVotings'],
-};
-
-/** Pages without a tab are always enabled. An empty list switches every tab off, as the admin saved it. */
+/**
+ * Pages without a tab are always enabled. An empty list switches every tab off, as the admin saved it.
+ * The store normalizes legacy tab names when the configuration loads (see normalizeEnabledTabs).
+ */
 export function isTabEnabled(tab: NavigationTab | undefined, enabledTabs: string[] | undefined): boolean {
     if (!tab) return true;
-    const enabled = enabledTabs ?? [];
-    return enabled.includes(tab) || (tabAliases[tab] ?? []).some(alias => enabled.includes(alias));
+    return (enabledTabs ?? []).includes(tab);
 }
 
 /**

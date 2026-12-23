@@ -68,6 +68,35 @@ Every file below must exist in `./secrets/` (one value per file, no quotes):
 | `keycloak_backend_client_secret` | Secret of the Keycloak client `thegatekeeper-backend` (see below) |
 | `keycloak_admin`, `keycloak_admin_password` | Bootstrap admin of the Keycloak container only; the backend no longer uses them |
 
+`discordWebhook` and the three `vapid_*` files may be empty: Discord messages or web push are then off. Set all three
+VAPID values or none. The backend refuses to start without the MongoDB values or the Riot key.
+
+#### File permissions
+
+Docker compose mounts each file with the owner and mode it has on the host. The containers do not run as root:
+the backend runs as UID 1654 (`APP_UID` of the .NET images), Keycloak as UID 1000 in group 0. A file only its owner can
+read (mode 600) is unreadable for them, and the backend stops at startup because the secrets are empty.
+
+Give each container read access through its group, without making the files world-readable:
+
+```bash
+cd secrets
+# backend
+sudo chown root:1654 api_key mongoDbConnectionString mongoDbUser mongoDbPassword discordWebhook \
+  vapid_public_key vapid_private_key vapid_subject keycloak_backend_client_secret
+# Keycloak (its user is in group 0)
+sudo chown root:0 keycloak_admin keycloak_admin_password
+sudo chmod 640 *
+```
+
+Check from inside the running backend that every secret can be read (prints nothing when all are fine):
+
+```bash
+docker compose exec the-gate-keeper sh -c 'for f in /run/secrets/*; do [ -r "$f" ] || echo "unreadable: $f"; done'
+```
+
+On Windows (Docker Desktop) the files are readable for every container and nothing needs to change.
+
 ## Keycloak setup
 
 The backend validates every access token (signature, issuer, audience, expiry). Two things must exist in the

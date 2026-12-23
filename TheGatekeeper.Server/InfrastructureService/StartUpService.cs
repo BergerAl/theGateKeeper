@@ -8,7 +8,7 @@ namespace TheGateKeeper.Server.InfrastructureService
     /// <summary>
     /// Creates the collections, indexes and seed documents the app expects. Every step is idempotent.
     /// </summary>
-    public class StartUpService : IHostedService
+    internal sealed class StartUpService : IHostedService
     {
         private const int NamespaceExistsErrorCode = 48;
         private readonly ILogger<StartUpService> _logger;

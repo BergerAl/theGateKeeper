@@ -3,6 +3,8 @@
 services:
   the-gate-keeper:
     environment:
+      # Turns on CORS for the Next dev server on port 3000 (and Swagger UI). The image is still a Release build.
+      ASPNETCORE_ENVIRONMENT: Development
       # Tokens are issued for the URL the browser uses ...
       Authentication__Authority: http://localhost:8892/realms/thegatekeeper
       # ... but inside Docker the backend reaches Keycloak by its service name.

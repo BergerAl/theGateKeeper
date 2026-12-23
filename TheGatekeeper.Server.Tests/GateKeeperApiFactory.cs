@@ -55,6 +55,11 @@ internal sealed class GateKeeperApiFactory : WebApplicationFactory<Program>
         {
             ["Authentication:Authority"] = TestTokens.Issuer,
             ["Authentication:Audience"] = TestTokens.Audience,
+            // Required at startup; MongoDB and Riot are substitutes, so the values are never used.
+            ["MongoDBSettings:ConnectionString"] = "test.invalid",
+            ["MongoDBSettings:User"] = "test",
+            ["MongoDBSettings:Password"] = "test",
+            ["Riot:ApiKey"] = "test",
         }));
 
         builder.ConfigureTestServices(services =>

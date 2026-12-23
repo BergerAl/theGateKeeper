@@ -25,7 +25,7 @@ namespace TheGateKeeper.Server.WheelService
         bool TryClaimPendingSpin(PendingSpin spin);
     }
 
-    public class WheelService : IWheelService
+    internal sealed class WheelService : IWheelService
     {
         private readonly IMongoCollection<WheelConfigDaoV1> _collection;
         private readonly IWebPushNotificationService _pushService;

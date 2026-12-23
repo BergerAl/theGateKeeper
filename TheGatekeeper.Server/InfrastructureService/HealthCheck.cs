@@ -6,7 +6,7 @@ namespace TheGateKeeper.Server.InfrastructureService
     /// <summary>
     /// Checks that the Riot API answers with the configured key.
     /// </summary>
-    public class HealthCheck(IHttpClientFactory httpClientFactory) : IHealthCheck
+    internal sealed class HealthCheck(IHttpClientFactory httpClientFactory) : IHealthCheck
     {
         private const string LolStatusApi = "https://euw1.api.riotgames.com/lol/status/v4/platform-data";
 
