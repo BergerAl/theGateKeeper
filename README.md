@@ -22,11 +22,15 @@ build and deploy both services together.
 docker compose up -d --build
 ```
 
-The app is then at http://localhost:8891. The override also opens the backend itself on http://localhost:8893, for this PC
-only. The Next dev server and Swagger UI (http://localhost:8893/swagger) use that port:
+The app is then at http://localhost:8891. Its login does not work with the local Keycloak: the exported pages contain the
+production addresses (`thegatekeeperfrontend/next.config.ts`), so *Login* goes to https://auth.bergeral.me and returns to
+https://bergeral.me/. Use the Next dev server to log in locally.
+
+The override also opens the backend itself on http://localhost:8893, for this PC only. The Next dev server and Swagger UI
+(http://localhost:8893/swagger) use that port:
 
 ```bash
-cd thegatekeeperfrontend && npm run dev   # http://localhost:3000
+cd thegatekeeperfrontend && npm run dev   # http://localhost:3000, logs in with the Keycloak on port 8892
 ```
 
 Started from the IDE, the backend uses port 8893 as well, so stop its container first
@@ -54,11 +58,23 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml build frontend
 Up to December 2026 one container served pages and API. The command above also does the switch: `the-gate-keeper` gives up
 host port 8891 and the new `frontend` service takes it over. `secrets/`, `.env` and Keycloak do not change.
 
-- A reverse proxy that points at port 8891 of the Raspberry Pi needs no change. One that addresses the container by its
-  name must now use `frontend:8080` instead of `the-gate-keeper:8080`.
-- The proxy must still pass on WebSocket upgrades for `/backendUpdate`.
-- To go back, check out the previous commit and add `--remove-orphans` to the command, otherwise the `frontend` container
-  keeps port 8891.
+Checklist for the first deployment:
+
+1. Find out where the reverse proxy in front of the app sends `bergeral.me`: look at the target in its configuration.
+   - Host port 8891 (for example `localhost:8891` or the IP address of the Raspberry Pi): nothing to change.
+   - The container name (`the-gate-keeper:8080`): change it to `frontend:8080`. This is only possible if the proxy is a
+     container in the same Docker network; `docker network ls` and `docker network inspect <name>` (the network whose name
+     ends in `my-network`) list its members.
+2. Run the command above. `docker compose -f docker-compose.yml -f docker-compose.prod.yml ps` must show `frontend` with
+   port 8891 and `the-gate-keeper` without a published port.
+3. Open https://bergeral.me/ and log in. You must come back logged in.
+4. Check the live updates: in the browser's developer tools, *Network* → *WS*, `backendUpdate` must have status 101.
+   Any other result means that the proxy does not pass on WebSocket upgrades.
+5. Send one push message from the admin page and check that it arrives on a device that was subscribed before the switch. It
+   goes to every subscribed user, so word it accordingly.
+
+To go back, check out commit `07dd00f`, the last one with a single container, and add `--remove-orphans` to the command.
+Without it the `frontend` container keeps port 8891. If you changed the proxy target, change it back as well.
 
 ### Keycloak version
 
