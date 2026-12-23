@@ -108,26 +108,24 @@ whole `gateKeeper` database from Atlas into `backups/mongodb/gateKeeper-<date>.a
   three nights, then there are fewer. Missing nights do not count, so old files stay until newer ones replace them.
 - **Safe order:** the dump goes to a temporary file, is checked, and only then gets its name. Older files are deleted
   after that. A failed or incomplete dump changes nothing.
-- **Missed nights:** the job also runs ten minutes after every start of the Raspberry Pi. A second run on the same day
-  replaces the file of that day.
-- **Failure message:** when the job fails, hangs or cannot start, systemd runs `mongodb-backup/notify-failure.sh`, which
-  posts to the channel of the secret `discordWebhook`. If the secret is empty, the failure is only in the system log.
-  Without an internet connection it keeps trying for 20 hours. While the Raspberry Pi is off, no message can arrive.
+- **Missed nights:** the job also runs ten minutes after every start of the Raspberry Pi. If the backup of that day
+  already exists, it does nothing.
 
 Only files named like above in `backups/mongodb/` are ever deleted, so the Keycloak dump is safe.
 
 ### Set it up on the Raspberry Pi
 
-1. In Atlas, open *Database Access* → *Add New Database User*. Choose password authentication, remove the default
-   built-in role, and under *Specific Privileges* add the role `read` for the database `gateKeeper` with an empty
-   collection. Do not give it any other role.
+1. In Atlas, open *Database Access* → *Add New Database User*. Choose password authentication. Under *Specific
+   Privileges* add the role `read` for the database `gateKeeper` with an empty collection, then remove the default
+   built-in role. The user must have no other role. Use only letters and digits for the name and the password,
+   otherwise the job fails and says so.
 2. Put the name and the password of this user into `secrets/mongoDbBackupUser` and `secrets/mongoDbBackupPassword`
    and set the file permissions as described above. The host comes from `mongoDbConnectionString`.
 3. In the folder of this repository, download the image and install the job:
 
    ```bash
    docker compose -f docker-compose.backup.yml pull mongodb-backup
-   for unit in mongodb-backup.service mongodb-backup-failed.service mongodb-backup.timer; do
+   for unit in mongodb-backup.service mongodb-backup.timer; do
      sed "s|@REPO@|$PWD|" "mongodb-backup/systemd/$unit" | sudo tee "/etc/systemd/system/$unit" > /dev/null
    done
    sudo systemctl daemon-reload
@@ -135,38 +133,124 @@ Only files named like above in `backups/mongodb/` are ever deleted, so the Keycl
    ```
 
    If the Raspberry Pi has been running for more than ten minutes, this also starts the first backup.
-4. Check the result:
+4. Run `sudo systemctl start mongodb-backup`, which waits until the backup is done, and check it as described below.
 
-   ```bash
-   sudo systemctl start mongodb-backup   # runs a backup now and waits for it
-   journalctl -u mongodb-backup -n 20    # ends with "stored backups/mongodb/..."
-   sudo ls -l backups/mongodb
-   systemctl list-timers mongodb-backup.timer
-   ```
+Repeat step 3 if you move the repository folder or if a file in `mongodb-backup/systemd/` changes. To make a second
+backup on the same day, rename or delete the file of that day first.
 
-5. Check that a message reaches Discord. This posts a test message saying that the job could not start or was aborted:
-   `sudo systemctl start mongodb-backup-failed`
+### Check the backup
 
-Repeat step 3 if you move the repository folder. Start the job through `systemctl`, not through the script directly:
-only then you get a message when it fails.
+There is no message when a night fails. Look at it by hand from time to time:
+
+```bash
+sudo ls -l backups/mongodb                         # the newest file should have the date of today
+systemctl status mongodb-backup                    # "inactive (dead)" is normal, "failed" is not
+systemctl list-timers mongodb-backup.timer         # shows the last and the next run
+sudo journalctl -u mongodb-backup | grep result=   # one line per run
+```
+
+The result line has a fixed form and never contains credentials:
+
+```text
+mongodb-backup result=success stored=yes file=gateKeeper-2026-12-23.archive.gz bytes=123456
+mongodb-backup result=skipped stored=no reason="the backup of today already exists" file=gateKeeper-2026-12-23.archive.gz
+mongodb-backup result=failure stored=no reason="the dump did not finish in time or was killed"
+```
+
+`stored` says whether this run stored a new backup. `result=failure stored=yes` means that the backup is fine, but
+something after it failed, for example deleting old files. If systemd cannot start the script or has to kill it, there
+is no result line. Then systemd itself writes `mongodb-backup.service: Failed with result '...'` to the same log.
 
 ### Restore test
 
 A backup counts only after it was restored once. The test restores into an empty MongoDB in a temporary container,
 as database `gateKeeper_restore_test`. The container has no network and no credentials, so it cannot change Atlas.
 
-```bash
-sudo mongodb-backup/restore-test.sh                                                  # newest backup
-sudo mongodb-backup/restore-test.sh backups/mongodb/gateKeeper-2026-12-20.archive.gz # a certain one
+Run it on your PC with Docker Desktop. MongoDB 8.0 does not work on Linux kernels from 6.19 to 7.0.13, so check the
+kernel of Docker first:
+
+```powershell
+docker info --format "{{.KernelVersion}}"
 ```
 
-It prints the number of documents per collection. Compare them with *Browse Collections* in Atlas. The container is
-deleted afterwards.
+1. On the Raspberry Pi, only root can read the backups. Put a copy that belongs to you into your home folder:
 
-The test starts a MongoDB server, which the backup itself does not need. MongoDB 5.0 and newer does not run on a
-Raspberry Pi 4, and version 8.0 is reported to crash on some Raspberry Pi 5 systems. If it does not start, copy the
-backup file to your PC and run the same script there, on Windows in Git Bash with Docker Desktop (without `sudo`).
-`MONGO_RESTORE_TEST_IMAGE=mongo:<version>` selects another image. Use the major version that Atlas shows, or newer.
+   ```bash
+   sudo install -o "$USER" -m 600 backups/mongodb/gateKeeper-2026-12-23.archive.gz ~/
+   ```
+
+2. On the PC, in the folder of this repository (these commands work in PowerShell):
+
+   ```powershell
+   mkdir backups/mongodb
+   scp <user>@<raspberry-pi>:gateKeeper-2026-12-23.archive.gz backups/mongodb/
+   docker compose -f docker-compose.backup.yml pull mongodb-restore-test
+   docker compose -f docker-compose.backup.yml run --rm mongodb-restore-test gateKeeper-2026-12-23.archive.gz
+   ```
+
+   Without a file name it takes the newest backup in the folder.
+3. The test prints the number of documents per collection and `Restore test passed`. Compare the numbers with
+   *Browse Collections* in Atlas.
+4. Delete the copy in your home folder on the Raspberry Pi and the one on the PC. They contain all data.
+
+The last command also works on the Raspberry Pi, with `sudo` in front. Trying it there is optional and harmless, but
+MongoDB 8.0 may not start on some Raspberry Pi kernels. The nightly backup does not need a MongoDB server and is not
+affected.
+
+A backup must be restored into the same major version of MongoDB. Atlas runs 8.0; after an upgrade there, change
+`mongo:8.0` in `docker-compose.backup.yml`, too.
+
+The Keycloak restore test from the plan is still open. Entries and groups refer to Keycloak user ids, so it is needed, too.
+
+### Restore for real
+
+Use this only when the data in Atlas is lost or damaged. Restore into another database first.
+
+1. On the Raspberry Pi, stop the backend, so that nothing is written, and the timer, so that backups of damaged data
+   do not replace the good ones:
+
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.prod.yml stop the-gate-keeper
+   sudo systemctl stop mongodb-backup.timer
+   ```
+
+2. In Atlas, create a temporary database user, for example `recovery`, with the built-in role *Atlas admin*.
+   The user of the nightly backup can only read.
+3. Open a shell in a container and unpack the backup there. The host is the part of `secrets/mongoDbConnectionString`
+   before the first `/` or `?`.
+
+   ```bash
+   sudo docker run --rm -it -v "$PWD/backups/mongodb:/backups:ro" --entrypoint bash mongo:8.0
+   # in the container
+   gzip -dc /backups/gateKeeper-2026-12-23.archive.gz > /tmp/backup.archive
+   uri="mongodb+srv://recovery@<host>/"
+   ```
+
+4. Restore into `gateKeeper_recovery`. `mongorestore` asks for the password.
+
+   ```bash
+   mongorestore --uri="$uri" --archive=/tmp/backup.archive \
+     --nsInclude='gateKeeper.*' --nsFrom='gateKeeper.*' --nsTo='gateKeeper_recovery.*'
+   ```
+
+5. Check the collections and some documents of `gateKeeper_recovery` in Atlas. Continue only if they are right.
+6. Restore into `gateKeeper`. This replaces the current data:
+
+   ```bash
+   mongorestore --uri="$uri" --archive=/tmp/backup.archive --nsInclude='gateKeeper.*' --drop
+   ```
+
+   `--drop` deletes each collection that is in the backup right before it is restored. Without it, documents that still
+   exist keep their damaged content. Collections that are not in the backup stay as they are. If the command stops
+   halfway, run it again.
+7. Start the backend and the timer again and check the app:
+
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.prod.yml start the-gate-keeper
+   sudo systemctl start mongodb-backup.timer
+   ```
+
+8. In Atlas, delete the user `recovery` and the database `gateKeeper_recovery`.
 
 ## Keycloak setup
 
@@ -213,7 +297,7 @@ They do not need the secrets or a network connection.
 python3 -m unittest discover -s mongodb-backup/tests
 ```
 
-These tests cover the backup scripts on Linux, with stubs for Docker, `mongodump`, systemd and Discord.
+These tests cover the backup scripts on Linux, with stubs for Docker and `mongodump`.
 
 `.github/workflows/ci.yml` builds and tests the backend, tests the backup scripts, checks NuGet and npm for known vulnerabilities,
 generates the contract types, builds the frontend and builds the Docker image (without pushing it).
