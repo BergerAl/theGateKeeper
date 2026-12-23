@@ -4,20 +4,22 @@
 # Argument: file name in backups/mongodb, by default the newest backup.
 set -euo pipefail
 
-name=${1:-$(find /backups -maxdepth 1 -type f -name 'gateKeeper-*.archive.gz' -printf '%f\n' | sort | tail -n 1)}
-if [[ -z $name || ! -f /backups/$name ]]; then
+backups_dir=${BACKUPS_DIR:-/backups}
+
+name=${1:-$(find "$backups_dir" -maxdepth 1 -type f -name 'gateKeeper-*.archive.gz' -printf '%f\n' | sort | tail -n 1)}
+if [[ -z $name || ! -f $backups_dir/$name ]]; then
   echo "No backup ${name:-found} in backups/mongodb" >&2
   exit 1
 fi
 
 if ! mongod --dbpath /data/db --bind_ip 127.0.0.1 --logpath /tmp/mongod.log --fork > /dev/null; then
   tail -n 20 /tmp/mongod.log >&2 || true
-  echo "MongoDB did not start in the test container, see README \"Restore test\"" >&2
+  echo "MongoDB did not start in the test container, see mongodb-backup/README.md" >&2
   exit 1
 fi
 
 echo "Restoring $name into the test container"
-gzip -dc "/backups/$name" | mongorestore --host=127.0.0.1 --archive --stopOnError \
+gzip -dc "$backups_dir/$name" | mongorestore --host=127.0.0.1 --archive --stopOnError \
   --nsInclude='gateKeeper.*' --nsFrom='gateKeeper.*' --nsTo='gateKeeper_restore_test.*'
 
 mongosh --quiet --host 127.0.0.1 gateKeeper_restore_test --eval '

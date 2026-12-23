@@ -1,7 +1,7 @@
 #!/bin/bash
-# Nightly MongoDB backup, run on the host as root by mongodb-backup.service. See README "MongoDB backup".
+# Nightly MongoDB backup, run on the host as root by mongodb-backup.service. See mongodb-backup/README.md.
 # Every run ends with one line "mongodb-backup result=<success|skipped|failure> stored=<yes|no> ...".
-# Exit codes: 1 = no new backup was stored, 2 = the new backup was stored, but something after it failed.
+# Exit codes: 1 = there is no good backup of today, 2 = there is one, but something else needs attention.
 set -uo pipefail
 umask 077
 export LC_ALL=C
@@ -11,14 +11,12 @@ backup_dir=backups/mongodb
 partial=$backup_dir/.gateKeeper.partial
 container=thegatekeeper-mongodb-backup
 stored=no
+exit_code=1
 
 fail() {
   trap '' HUP INT TERM
   echo "mongodb-backup result=failure stored=$stored reason=\"$1\"" >&2
-  if [[ $stored == yes ]]; then
-    exit 2
-  fi
-  exit 1
+  exit "$exit_code"
 }
 
 clean_up() {
@@ -65,20 +63,34 @@ delete_old_backups() {
   return "$result"
 }
 
+# A sudden loss of data must not push the last good backups out of the history.
+stop_if_shrunken() {
+  local largest_size largest_name
+  read -r largest_size largest_name < <(find "$backup_dir" -maxdepth 1 -type f \
+    -name 'gateKeeper-????-??-??.archive.gz' -printf '%s %f\n' | sort -rn | head -n 1)
+  if (($(stat -c %s "$backup_dir/$name") * 2 < largest_size)); then
+    fail "the backup of today is less than half the size of $largest_name, no old backup is deleted, check the data"
+  fi
+}
+
 install -d -m 700 "$backup_dir" || fail "cannot create $backup_dir"
 exec 9> "$backup_dir/.lock" || fail "cannot write to $backup_dir"
 flock --nonblock 9 || fail "another run is still active"
 
 today=$(TZ=Europe/Berlin date +%F)
 name=gateKeeper-$today.archive.gz
+trap 'fail "the run was aborted"' HUP INT TERM
+
 # The job also runs after every boot, which must not replace the good backup of the night.
-if [[ -f $backup_dir/$name ]]; then
+if [[ -f $backup_dir/$name ]] && is_valid_archive "$backup_dir/$name"; then
+  exit_code=2
+  stop_if_shrunken
+  delete_old_backups || fail "old backups could not be deleted"
   echo "mongodb-backup result=skipped stored=no reason=\"the backup of today already exists\" file=$name" >&2
   exit 0
 fi
 
 trap 'trap "" HUP INT TERM; clean_up' EXIT
-trap 'fail "the run was aborted"' HUP INT TERM
 # Left over when the last run was killed or the power failed.
 clean_up
 
@@ -97,7 +109,9 @@ is_valid_archive "$partial" || fail "the dump is not a complete archive of the g
 
 { sync "$partial" && mv -fT "$partial" "$backup_dir/$name"; } || fail "cannot write $name to the disk"
 stored=yes
+exit_code=2
 sync "$backup_dir" || fail "cannot write $backup_dir to the disk"
 
+stop_if_shrunken
 delete_old_backups || fail "old backups could not be deleted"
 echo "mongodb-backup result=success stored=yes file=$name bytes=$(stat -c %s "$backup_dir/$name")" >&2

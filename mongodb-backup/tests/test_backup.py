@@ -1,11 +1,12 @@
-"""Tests for the MongoDB backup scripts. They need bash and Python only: docker, mongodump and the clock are stubs
-in a temporary folder.
+"""Tests for the MongoDB backup scripts. They need bash and Python only: docker, the MongoDB programs and the clock
+are stubs in a temporary folder.
 
 Run with: python3 -m unittest discover -s mongodb-backup/tests
 """
 
 import gzip
 import os
+import re
 import shutil
 import signal
 import stat
@@ -17,6 +18,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[1]
+COMPOSE_FILE = SCRIPTS.parent / "docker-compose.backup.yml"
 PASSWORD = "Secret4711pass"
 USER = "backupuser"
 
@@ -62,6 +64,16 @@ elif mode == "garbage":
 else:
     out.write(magic + header + collection + b"\xff" * 4 + os.urandom(200) + b"\xff" * 4)
 print("writing gateKeeper.players to archive on stdout", file=sys.stderr)
+""",
+    "mongod": '#!/bin/bash\nexit "${MONGOD_EXIT:-0}"\n',
+    "mongorestore": """#!/bin/bash
+printf '%s\\n' "$@" > "$STUB_LOG/mongorestore"
+cat > "$STUB_LOG/restored"
+exit "${MONGORESTORE_EXIT:-0}"
+""",
+    "mongosh": """#!/bin/bash
+printf '%s\\n' "$@" > "$STUB_LOG/mongosh"
+exit "${MONGOSH_EXIT:-0}"
 """,
     # Only "now" is faked; date arithmetic still goes to the real command.
     "date": r"""#!/bin/bash
@@ -229,6 +241,14 @@ class FailureTests(ScriptTest):
             self.assertEqual(before, file.read_bytes())
         self.assertEqual(1, self.log("docker").count(" run "))
 
+    def test_damaged_backup_of_the_day_is_replaced(self):
+        self.existing("2026-12-23")
+        self.assertEqual(1, self.backup(MONGODUMP_MODE="fail"))
+        self.assertEqual(0, self.backup())
+        self.assert_result("success", "yes")
+        self.assertEqual(0, self.backup())
+        self.assert_result("skipped", "no")
+
     def test_run_after_a_reboot_makes_up_for_a_failed_night(self):
         self.assertEqual(1, self.backup(MONGODUMP_MODE="fail"))
         self.assertEqual(0, self.backup(at="20:00"))
@@ -316,12 +336,82 @@ class RetentionTests(ScriptTest):
 
     def test_failed_deletion_is_reported(self):
         self.existing("2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04")
+        old = self.days()
         remove = self.repo / "bin" / "rm"
         remove.write_text('#!/bin/bash\n[[ $* == *archive.gz ]] && exit 1\nexec /usr/bin/rm "$@"\n')
         remove.chmod(0o755)
         self.assertEqual(2, self.backup())
         self.assert_result("failure", "yes", "old backups could not be deleted")
-        self.assertIn("2026-12-23", self.days())
+        self.assertEqual(old + ["2026-12-23"], self.days())
+
+        self.assertEqual(2, self.backup())
+        self.assert_result("failure", "no", "old backups could not be deleted")
+
+        remove.unlink()
+        self.assertEqual(0, self.backup())
+        self.assert_result("skipped", "no")
+        self.assertEqual(["2026-12-03", "2026-12-04", "2026-12-23"], self.days())
+
+    def test_files_dated_in_the_future_do_not_count(self):
+        self.existing("2026-12-20", "2026-12-21", "2026-12-22", "2027-01-03", "2027-01-10", "2027-01-17")
+        self.assertEqual(0, self.backup("2026-12-23"))
+        self.assertEqual(["2026-12-20", "2026-12-21", "2026-12-22", "2026-12-23",
+                          "2027-01-03", "2027-01-10", "2027-01-17"], self.days())
+        self.assertIn("ignored file=gateKeeper-2027-01-03.archive.gz", self.output)
+
+    def test_shrunken_backup_is_stored_but_deletes_nothing(self):
+        self.existing("2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04")
+        large = self.backups / "gateKeeper-2026-12-02.archive.gz"
+        large.write_bytes(b"x" * 5000)
+        reason = "less than half the size of gateKeeper-2026-12-02.archive.gz"
+        self.assertEqual(2, self.backup("2026-12-22"))
+        self.assert_result("failure", "yes", reason)
+        self.assertEqual(2, self.backup("2026-12-22"))
+        self.assert_result("failure", "no", reason)
+        self.assertEqual(2, self.backup("2026-12-23"))
+        self.assertEqual(6, len(self.days()))
+
+        large.unlink()
+        self.assertEqual(0, self.backup("2026-12-23"))
+        self.assertEqual(["2026-12-04", "2026-12-22", "2026-12-23"], self.days())
+
+    def test_half_the_size_is_not_shrunken(self):
+        self.assertEqual(0, self.backup("2026-12-22"))
+        file = self.backups / "gateKeeper-2026-12-22.archive.gz"
+        large = self.backups / "gateKeeper-2026-12-21.archive.gz"
+        large.write_bytes(b"x" * (file.stat().st_size * 2))
+        self.assertEqual(0, self.backup("2026-12-22"))
+        large.write_bytes(b"x" * (file.stat().st_size * 2 + 1))
+        self.assertEqual(2, self.backup("2026-12-22"))
+
+
+class RestoreTests(ScriptTest):
+    def restore(self, **environment):
+        self.backups.mkdir(exist_ok=True)
+        for day in ("2026-12-22", "2026-12-23"):
+            (self.backups / f"gateKeeper-{day}.archive.gz").write_bytes(gzip.compress(day.encode()))
+        return self.run_script("container/restore-test.sh", BACKUPS_DIR=str(self.backups), **environment)
+
+    def test_newest_backup_goes_to_the_test_database_only(self):
+        self.assertEqual(0, self.restore(), self.output)
+        self.assertEqual("2026-12-23", self.log("restored"))
+        self.assertEqual(
+            ["--host=127.0.0.1", "--archive", "--stopOnError", "--nsInclude=gateKeeper.*", "--nsFrom=gateKeeper.*",
+             "--nsTo=gateKeeper_restore_test.*"], self.log("mongorestore").splitlines())
+        self.assertIn("gateKeeper_restore_test", self.log("mongosh").splitlines())
+        self.assertIn("Restore test passed", self.output)
+
+    def test_any_error_fails_the_restore_test(self):
+        for program in ("MONGOD", "MONGORESTORE", "MONGOSH"):
+            self.assertNotEqual(0, self.restore(**{f"{program}_EXIT": "1"}), program)
+            self.assertNotIn("passed", self.output)
+
+    def test_restore_container_has_no_network_and_no_secrets(self):
+        services = COMPOSE_FILE.read_text().split("\nsecrets:\n")[0]
+        service = re.search(r"^  mongodb-restore-test:\n((?:    .*\n|\n)+)", services + "\n", re.M).group(1)
+        self.assertRegex(service, r"(?m)^    network_mode: none$")
+        self.assertNotRegex(service, r"(?m)^    (secrets|networks|environment|env_file):")
+        self.assertIn("- ./backups/mongodb:/backups:ro\n", service)
 
 
 if __name__ == "__main__":

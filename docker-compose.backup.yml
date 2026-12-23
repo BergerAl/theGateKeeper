@@ -1,4 +1,4 @@
-# Nightly MongoDB backup on the Raspberry Pi and the restore test, see README "MongoDB backup".
+# Nightly MongoDB backup on the Raspberry Pi and the restore test, see mongodb-backup/README.md.
 # A project of its own: it needs neither .env nor the other containers, and "docker compose up" never starts it.
 name: thegatekeeper-backup
 

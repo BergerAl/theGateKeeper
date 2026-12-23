@@ -10,7 +10,7 @@ readonly BAD_SECRET=64
 read_secret() {
   local value
   if ! value=$(cat "$secrets_dir/$1" 2> /dev/null); then
-    echo "Secret $1 cannot be read, see README \"File permissions\"" >&2
+    echo "Secret $1 cannot be read, see mongodb-backup/README.md" >&2
     return 1
   fi
   value=${value#"${value%%[![:space:]]*}"}
