@@ -39,7 +39,9 @@ Started from the IDE, the backend uses port 8893 as well, so stop its container 
 ### Production (Raspberry Pi)
 
 `docker-compose.prod.yml` must be explicitly provided. `--build` is needed after every `git pull`: without it Compose keeps
-using the images it has already built. A container is only replaced when its image changed.
+using the images it has already built. A container is only replaced when its image changed. `--build` alone keeps
+using the base images already on the Raspberry Pi, so now and then run
+`docker compose -f docker-compose.yml -f docker-compose.prod.yml build --pull` first to get their security updates.
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
