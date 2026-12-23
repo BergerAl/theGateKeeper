@@ -22,4 +22,3 @@ thegatekeeperfrontend/out/
 thegatekeeperfrontend/types/
 
 docker-compose*.yml
-nginx/

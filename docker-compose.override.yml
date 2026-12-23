@@ -2,6 +2,9 @@
 # This file should NOT be copied to the Raspberry Pi / production.
 services:
   the-gate-keeper:
+    ports:
+      # "npm run dev" and Swagger UI talk to the backend directly; only reachable from this PC.
+      - "127.0.0.1:8893:8080"
     environment:
       # Turns on CORS for the Next dev server on port 3000 (and Swagger UI). The image is still a Release build.
       ASPNETCORE_ENVIRONMENT: Development

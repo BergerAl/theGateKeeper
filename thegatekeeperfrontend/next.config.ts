@@ -1,18 +1,19 @@
 // @ts-check
 const { PHASE_DEVELOPMENT_SERVER } = require('next/constants')
 
-// Every page is exported as <route>/index.html (trailingSlash), so the ASP.NET static file
-// middleware serves /admin/ from admin/index.html without extra routing.
+// Every page is exported as <route>/index.html (trailingSlash), so nginx serves /admin/
+// from admin/index.html without extra routing (nginx/conf/default.conf).
 // @ts-ignore
 module.exports = (phase, { defaultConfig }) => {
   if (phase === PHASE_DEVELOPMENT_SERVER) {
+    // Port 8893 is the backend itself: docker-compose.override.yml, launchSettings.json and .vscode/launch.json use it.
     return {
       env: {
         NEXT_PUBLIC_OIDC_AUTHORITY: "http://localhost:8892/realms/thegatekeeper",
         NEXT_PUBLIC_OIDC_REDIRECT_URI: "http://localhost:3000/",
         // The dev server cannot proxy WebSockets, so SignalR talks to the backend directly
-        // (the Debug backend allows http://localhost:3000 via CORS).
-        NEXT_PUBLIC_HUB_ORIGIN: "http://localhost:8891",
+        // (a backend in the Development environment allows http://localhost:3000 via CORS).
+        NEXT_PUBLIC_HUB_ORIGIN: "http://localhost:8893",
       },
       devIndicators: false,
       trailingSlash: true,
@@ -20,7 +21,7 @@ module.exports = (phase, { defaultConfig }) => {
         return [
           {
             source: '/api/:path*',
-            destination: 'http://localhost:8891/api/:path*',
+            destination: 'http://localhost:8893/api/:path*',
           },
         ];
       },
