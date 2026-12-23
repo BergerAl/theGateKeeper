@@ -24,7 +24,7 @@ COPY --from=types /src/thegatekeeperfrontend/types ./types
 RUN npm run build
 
 # Runs as UID 101, which cannot bind ports below 1024, so nginx listens on 8080.
-FROM nginxinc/nginx-unprivileged:1.30-alpine AS final
+FROM nginx/nginx-unprivileged:1.30-alpine AS final
 COPY nginx/conf/default.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/out /usr/share/nginx/html
 RUN nginx -t
