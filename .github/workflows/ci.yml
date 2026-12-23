@@ -86,6 +86,15 @@ jobs:
       - name: Build (includes the TypeScript check)
         run: npm run build
 
+  backup:
+    name: Backup script tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test
+        run: python3 -m unittest discover -s mongodb-backup/tests
+
   docker:
     name: Docker image
     runs-on: ubuntu-latest

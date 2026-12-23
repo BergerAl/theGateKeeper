@@ -1,0 +1,2 @@
+# Runs inside Linux containers: CRLF line endings from a Windows checkout would break these files.
+mongodb-backup/** text eol=lf

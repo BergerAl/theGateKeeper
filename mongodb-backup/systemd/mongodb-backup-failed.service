@@ -1,0 +1,7 @@
+[Unit]
+Description=Failure message for the MongoDB backup of The GateKeeper
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash "@REPO@/mongodb-backup/notify-failure.sh"
+TimeoutStartSec=infinity

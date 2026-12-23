@@ -1,0 +1,43 @@
+# Nightly MongoDB backup on the Raspberry Pi and the restore test, see README "MongoDB backup".
+# A project of its own: it needs neither .env nor the other containers, and "docker compose up" never starts it.
+name: thegatekeeper-backup
+
+services:
+  # Writes the compressed dump to stdout; mongodb-backup/backup.sh stores it. The container never sees ./backups.
+  mongodb-backup:
+    image: mongo:8.0
+    # Same UID and group as the backend, so the same file permissions work for the secrets.
+    user: "1654:1654"
+    entrypoint: ["/bin/bash", "/scripts/dump.sh"]
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    # Docker would otherwise keep a copy of the whole dump in its log.
+    logging:
+      driver: none
+    volumes:
+      - ./mongodb-backup/container:/scripts:ro
+    secrets:
+      - mongoDbConnectionString
+      - mongoDbBackupUser
+      - mongoDbBackupPassword
+
+  # Restores a backup from stdin into a throwaway MongoDB. No network and no secrets, so it cannot reach Atlas.
+  mongodb-restore-test:
+    image: ${MONGO_RESTORE_TEST_IMAGE:-mongo:8.0}
+    user: mongodb
+    entrypoint: ["/bin/bash", "/scripts/restore-test.sh"]
+    init: true
+    network_mode: none
+    logging:
+      driver: none
+    volumes:
+      - ./mongodb-backup/container:/scripts:ro
+
+secrets:
+  mongoDbConnectionString:
+    file: ./secrets/mongoDbConnectionString
+  mongoDbBackupUser:
+    file: ./secrets/mongoDbBackupUser
+  mongoDbBackupPassword:
+    file: ./secrets/mongoDbBackupPassword
