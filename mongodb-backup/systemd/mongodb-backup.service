@@ -2,10 +2,10 @@
 Description=MongoDB backup of The GateKeeper
 Wants=network-online.target docker.service
 After=network-online.target docker.service
-OnFailure=mongodb-backup-failed.service
 
 [Service]
 Type=oneshot
 ExecStart=/bin/bash "@REPO@/mongodb-backup/backup.sh"
-# Last resort only: longer than the lock wait (45 min) plus the dump timeout (30 min) of the script.
-TimeoutStartSec=90min
+SyslogIdentifier=mongodb-backup
+# Last resort only: longer than the dump timeout (30 min) of the script plus its checks and cleanup.
+TimeoutStartSec=45min

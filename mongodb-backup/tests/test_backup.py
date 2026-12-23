@@ -1,28 +1,24 @@
-"""Tests for the MongoDB backup scripts. They need bash and Python only: docker, mongodump, systemctl and the clock
-are stubs in a temporary folder, and the webhook is a server on localhost.
+"""Tests for the MongoDB backup scripts. They need bash and Python only: docker, mongodump and the clock are stubs
+in a temporary folder.
 
 Run with: python3 -m unittest discover -s mongodb-backup/tests
 """
 
 import gzip
-import json
 import os
 import shutil
 import signal
 import stat
 import subprocess
 import tempfile
-import threading
 import time
 import unittest
 from datetime import date, datetime, timedelta, timezone
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[1]
-PASSWORD = "p@ss:w/rd%$ü'\"x"
-ENCODED_PASSWORD = "p%40ss%3Aw%2Frd%25%24%C3%BC%27%22x"
-USER = "backup-user"
+PASSWORD = "Secret4711pass"
+USER = "backupuser"
 
 STUBS = {
     # Runs the container script on the host, or fails the way Docker does.
@@ -74,12 +70,6 @@ for argument in "$@"; do
 done
 exec /usr/bin/date -d "@$FAKE_NOW" "$@"
 """,
-    "systemctl": r"""#!/bin/bash
-case $* in
-  *Result*) echo "$UNIT_RESULT" ;;
-  *ExecMainStatus*) echo "$UNIT_STATUS" ;;
-esac
-""",
 }
 
 
@@ -106,7 +96,6 @@ class ScriptTest(unittest.TestCase):
             "STUB_LOG": str(self.repo / "log"),
             "SECRETS_DIR": str(self.repo / "secrets"),
             "TEST_PASSWORD": PASSWORD,
-            "no_proxy": "*",
         }
 
     def tearDown(self):
@@ -139,6 +128,14 @@ class ScriptTest(unittest.TestCase):
         for day in days:
             (self.backups / f"gateKeeper-{day}.archive.gz").write_text("old")
 
+    def assert_result(self, result, stored, detail=""):
+        """The run must end with exactly one result line, which the log monitoring looks for."""
+        lines = [line for line in self.output.splitlines() if "result=" in line]
+        self.assertEqual(1, len(lines), self.output)
+        self.assertEqual(lines[0], self.output.splitlines()[-1])
+        self.assertTrue(lines[0].startswith(f"mongodb-backup result={result} stored={stored} "), lines[0])
+        self.assertIn(detail, lines[0])
+
     def days(self):
         return [path.name[11:21] for path in sorted(self.backups.glob("gateKeeper-*"))]
 
@@ -146,79 +143,96 @@ class ScriptTest(unittest.TestCase):
 class DumpTests(ScriptTest):
     def test_stores_one_private_compressed_archive(self):
         self.assertEqual(0, self.backup(), self.output)
+        self.assert_result("success", "yes", "file=gateKeeper-2026-12-23.archive.gz bytes=")
         file = self.backups / "gateKeeper-2026-12-23.archive.gz"
         self.assertIn(b"gateKeeper", gzip.decompress(file.read_bytes()))
         self.assertEqual(0o600, stat.S_IMODE(file.stat().st_mode))
         self.assertEqual(0o700, stat.S_IMODE(self.backups.stat().st_mode))
         self.assertEqual({".lock", file.name}, {path.name for path in self.backups.iterdir()})
 
-    def test_connection_string_is_encoded_and_limited_to_the_database(self):
+    def test_connection_string_is_limited_to_the_database(self):
         self.backup()
         self.assertEqual(
-            f'uri: "mongodb+srv://{USER}:{ENCODED_PASSWORD}@cluster.example.invalid/gateKeeper'
+            f'uri: "mongodb+srv://{USER}:{PASSWORD}@cluster.example.invalid/gateKeeper'
             '?retryWrites=true&w=majority"\n', self.log("config"))
 
     def test_connection_string_with_database_or_without_options(self):
         for value in ("cluster.example.invalid", "cluster.example.invalid/", "cluster.example.invalid/other"):
             self.secret("mongoDbConnectionString", value)
+            shutil.rmtree(self.backups, ignore_errors=True)
             self.assertEqual(0, self.backup())
             self.assertTrue(self.log("config").endswith('@cluster.example.invalid/gateKeeper"\n'), self.log("config"))
 
     def test_credentials_are_not_in_arguments_environment_or_output(self):
-        for mode in ("ok", "fail"):
-            self.backup(MONGODUMP_MODE=mode)
-            environment = self.log("environment").replace(repr(PASSWORD), "")
-            for value in (PASSWORD, ENCODED_PASSWORD, USER):
+        for day, mode in (("2026-12-22", "ok"), ("2026-12-23", "fail")):
+            self.backup(day, MONGODUMP_MODE=mode)
+            environment = self.log("environment").replace(f"'TEST_PASSWORD': '{PASSWORD}'", "")
+            for value in (PASSWORD, USER):
                 self.assertNotIn(value, self.output)
                 self.assertNotIn(value, self.log("args"))
                 self.assertNotIn(value, self.log("docker"))
                 self.assertNotIn(value, environment)
         self.assertIn("password was ***", self.output)
 
-    def test_missing_or_empty_secret_fails(self):
-        self.secret("mongoDbBackupPassword", "\n")
-        self.assertEqual(10, self.backup())
-        self.assertIn("Secret mongoDbBackupPassword is empty", self.output)
-        (self.repo / "secrets" / "mongoDbBackupPassword").unlink()
-        self.assertEqual(10, self.backup())
-        self.assertIn("Secret mongoDbBackupPassword cannot be read", self.output)
+    def test_unusable_secret_fails_with_its_name(self):
+        for name in ("mongoDbBackupUser", "mongoDbBackupPassword"):
+            for value in ("\n", "with space", "p@ss", "p%41ss", "pass/word", "p\u00e4ss", 'pa"ss'):
+                self.secret(name, value)
+                self.assertEqual(1, self.backup(), value)
+                self.assert_result("failure", "no", "a backup secret is unreadable, empty or has other characters")
+                self.assertIn(f"Secret {name} ", self.output)
+                self.assertNotIn(value.strip() or "\0", self.output)
+            (self.repo / "secrets" / name).unlink()
+            self.assertEqual(1, self.backup())
+            self.assertIn(f"Secret {name} cannot be read", self.output)
+            self.secret(name, "Valid1")
 
 
 class FailureTests(ScriptTest):
     OLD = ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05"]
 
-    def assert_failed_without_changes(self, exit_code, **environment):
+    def assert_failed_without_changes(self, reason, **environment):
         self.existing(*self.OLD)
-        self.assertEqual(exit_code, self.backup(**environment), self.output)
+        self.assertEqual(1, self.backup(**environment), self.output)
+        self.assert_result("failure", "no", reason)
         self.assertEqual(self.OLD, self.days())
         self.assertFalse((self.backups / ".gateKeeper.partial").exists())
 
     def test_mongodump_fails_after_partial_output(self):
-        self.assert_failed_without_changes(10, MONGODUMP_MODE="fail")
+        self.assert_failed_without_changes("mongodump failed", MONGODUMP_MODE="fail")
 
     def test_container_cannot_start(self):
-        self.assert_failed_without_changes(10, DOCKER_MODE="cannot-start")
+        self.assert_failed_without_changes("container did not start", DOCKER_MODE="cannot-start")
 
     def test_hanging_dump_is_stopped_and_its_container_removed(self):
         started = time.monotonic()
-        self.assert_failed_without_changes(11, DOCKER_MODE="hang", MONGODB_BACKUP_TIMEOUT="1s")
+        self.assert_failed_without_changes("did not finish in time", DOCKER_MODE="hang", MONGODB_BACKUP_TIMEOUT="1s")
         self.assertLess(time.monotonic() - started, 20)
-        self.assertEqual("rm --force thegatekeeper-mongodb-backup", self.log("docker").splitlines()[-1])
+        self.assertEqual("rm --force --volumes thegatekeeper-mongodb-backup", self.log("docker").splitlines()[-1])
 
     def test_truncated_dump_with_exit_code_zero(self):
-        self.assert_failed_without_changes(12, DOCKER_MODE="truncate")
+        self.assert_failed_without_changes("not a complete archive", DOCKER_MODE="truncate")
 
     def test_dump_without_collections(self):
-        self.assert_failed_without_changes(12, MONGODUMP_MODE="empty")
+        self.assert_failed_without_changes("not a complete archive", MONGODUMP_MODE="empty")
 
     def test_output_that_is_no_archive(self):
-        self.assert_failed_without_changes(12, MONGODUMP_MODE="garbage")
+        self.assert_failed_without_changes("not a complete archive", MONGODUMP_MODE="garbage")
 
-    def test_failed_second_run_keeps_the_backup_of_the_same_day(self):
+    def test_run_after_a_reboot_keeps_the_backup_of_the_day(self):
         self.assertEqual(0, self.backup())
-        before = (self.backups / "gateKeeper-2026-12-23.archive.gz").read_bytes()
-        self.assertEqual(10, self.backup(MONGODUMP_MODE="fail"))
-        self.assertEqual(before, (self.backups / "gateKeeper-2026-12-23.archive.gz").read_bytes())
+        file = self.backups / "gateKeeper-2026-12-23.archive.gz"
+        before = file.read_bytes()
+        for mode in ("ok", "fail"):
+            self.assertEqual(0, self.backup(at="20:00", MONGODUMP_MODE=mode))
+            self.assert_result("skipped", "no", "already exists")
+            self.assertEqual(before, file.read_bytes())
+        self.assertEqual(1, self.log("docker").count(" run "))
+
+    def test_run_after_a_reboot_makes_up_for_a_failed_night(self):
+        self.assertEqual(1, self.backup(MONGODUMP_MODE="fail"))
+        self.assertEqual(0, self.backup(at="20:00"))
+        self.assertEqual(["2026-12-23"], self.days())
 
     def test_terminated_run_leaves_no_partial_file_or_container(self):
         self.existing(*self.OLD)
@@ -226,8 +240,9 @@ class FailureTests(ScriptTest):
         while " run " not in self.log("docker"):
             time.sleep(0.05)
         process.send_signal(signal.SIGTERM)
-        process.communicate(timeout=30)
-        self.assertEqual(143, process.returncode)
+        self.output, _ = process.communicate(timeout=30)
+        self.assertEqual(1, process.returncode)
+        self.assert_result("failure", "no", "aborted")
         self.assertEqual(self.OLD, self.days())
         self.assertFalse((self.backups / ".gateKeeper.partial").exists())
         self.assertTrue(self.log("docker").splitlines()[-1].startswith("rm --force"))
@@ -235,30 +250,21 @@ class FailureTests(ScriptTest):
     def test_partial_file_of_a_killed_run_is_not_a_backup(self):
         self.existing()
         (self.backups / ".gateKeeper.partial").write_text("cut off")
-        self.assertEqual(10, self.backup(DOCKER_MODE="cannot-start"))
+        self.assertEqual(1, self.backup(DOCKER_MODE="cannot-start"))
         self.assertEqual([], self.days())
         self.assertFalse((self.backups / ".gateKeeper.partial").exists())
 
-    def test_second_run_waits_for_the_first(self):
+    def test_second_run_does_not_disturb_the_active_one(self):
         first = self.start("backup.sh", FAKE_NOW="1798000000", DOCKER_MODE="slow")
         while " run " not in self.log("docker"):
             time.sleep(0.05)
-        second = self.start("backup.sh", FAKE_NOW="1798000000")
-        time.sleep(0.4)
-        self.assertEqual(1, self.log("docker").count(" run "))
-        self.assertIsNone(second.poll())
-        first.communicate(timeout=30)
-        second.communicate(timeout=30)
-        self.assertEqual((0, 0), (first.returncode, second.returncode))
-        self.assertEqual(1, len(self.days()))
-
-    def test_run_gives_up_when_another_one_never_ends(self):
-        first = self.start("backup.sh", FAKE_NOW="1798000000", DOCKER_MODE="slow")
-        while " run " not in self.log("docker"):
-            time.sleep(0.05)
-        self.assertEqual(15, self.backup(MONGODB_BACKUP_LOCK_WAIT="0.1"))
+        calls = self.log("docker")
+        self.assertEqual(1, self.backup())
+        self.assert_result("failure", "no", "another run is still active")
+        self.assertEqual(calls, self.log("docker"))
         first.communicate(timeout=30)
         self.assertEqual(0, first.returncode)
+        self.assertEqual(1, len(self.days()))
 
 
 class RetentionTests(ScriptTest):
@@ -313,77 +319,9 @@ class RetentionTests(ScriptTest):
         remove = self.repo / "bin" / "rm"
         remove.write_text('#!/bin/bash\n[[ $* == *archive.gz ]] && exit 1\nexec /usr/bin/rm "$@"\n')
         remove.chmod(0o755)
-        self.assertEqual(14, self.backup())
+        self.assertEqual(2, self.backup())
+        self.assert_result("failure", "yes", "old backups could not be deleted")
         self.assertIn("2026-12-23", self.days())
-
-
-class Webhook(BaseHTTPRequestHandler):
-    def do_POST(self):
-        self.server.requests.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
-        self.send_response(self.server.responses.pop(0) if self.server.responses else 204)
-        self.end_headers()
-
-    def log_message(self, *arguments):
-        pass
-
-
-class NotificationTests(ScriptTest):
-    def setUp(self):
-        super().setUp()
-        self.server = HTTPServer(("127.0.0.1", 0), Webhook)
-        self.server.requests, self.server.responses = [], []
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        self.addCleanup(self.server.server_close)
-        self.addCleanup(self.server.shutdown)
-        self.secret("discordWebhook", f"http://127.0.0.1:{self.server.server_port}/api/webhooks/1/token\n")
-
-    def notify(self, result="exit-code", status="10", **environment):
-        return self.run_script("notify-failure.sh", FAKE_NOW="1798000000", UNIT_RESULT=result, UNIT_STATUS=status,
-                               NOTIFY_RETRY_DELAY="0", **environment)
-
-    def test_message_names_the_reason(self):
-        reasons = {
-            ("exit-code", "10"): "container did not start or mongodump failed",
-            ("exit-code", "11"): "did not finish in time",
-            ("exit-code", "12"): "incomplete or empty",
-            ("exit-code", "13"): "could not be written",
-            ("exit-code", "14"): "The new backup was stored",
-            ("exit-code", "15"): "another run",
-            ("timeout", "15"): "did not finish in time",
-            ("signal", "9"): "aborted",
-            ("exit-code", "127"): "could not start",
-        }
-        for (result, status), reason in reasons.items():
-            self.assertEqual(0, self.notify(result, status))
-            path, body = self.server.requests[-1]
-            self.assertEqual("/api/webhooks/1/token", path)
-            self.assertEqual("The Gate Keeper", body["username"])
-            self.assertIn(reason, body["content"])
-            self.assertIn("2026-12-23", body["content"])
-        self.assertEqual(len(reasons), len(self.server.requests))
-
-    def test_empty_webhook_sends_nothing(self):
-        self.secret("discordWebhook", "\n")
-        self.assertEqual(0, self.notify())
-        self.assertIn("No Discord webhook is set", self.output)
-        self.assertEqual([], self.server.requests)
-
-    def test_retries_until_delivered(self):
-        self.server.responses = [500, 429]
-        self.assertEqual(0, self.notify())
-        self.assertEqual(3, len(self.server.requests))
-
-    def test_unreachable_webhook_fails_without_leaking_it(self):
-        self.secret("discordWebhook", "http://127.0.0.1:1/api/webhooks/1/token")
-        self.assertEqual(1, self.notify(NOTIFY_ATTEMPTS="2"))
-        self.assertIn("could not be delivered", self.output)
-        self.assertNotIn("token", self.output)
-
-    def test_rejected_message_is_not_repeated(self):
-        self.server.responses = [404]
-        self.assertEqual(1, self.notify())
-        self.assertEqual(1, len(self.server.requests))
-        self.assertNotIn("token", self.output)
 
 
 if __name__ == "__main__":

@@ -22,17 +22,17 @@ services:
       - mongoDbBackupUser
       - mongoDbBackupPassword
 
-  # Restores a backup from stdin into a throwaway MongoDB. No network and no secrets, so it cannot reach Atlas.
+  # Restores a backup into a throwaway MongoDB. No network and no secrets, so it cannot reach Atlas.
   mongodb-restore-test:
-    image: ${MONGO_RESTORE_TEST_IMAGE:-mongo:8.0}
-    user: mongodb
+    image: mongo:8.0
+    # On the Raspberry Pi only root can read the backups.
+    user: root
     entrypoint: ["/bin/bash", "/scripts/restore-test.sh"]
     init: true
     network_mode: none
-    logging:
-      driver: none
     volumes:
       - ./mongodb-backup/container:/scripts:ro
+      - ./backups/mongodb:/backups:ro
 
 secrets:
   mongoDbConnectionString:

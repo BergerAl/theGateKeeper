@@ -1,29 +1,29 @@
 #!/bin/bash
 # Nightly MongoDB backup, run on the host as root by mongodb-backup.service. See README "MongoDB backup".
-# notify-failure.sh translates the exit codes into the failure message.
+# Every run ends with one line "mongodb-backup result=<success|skipped|failure> stored=<yes|no> ...".
+# Exit codes: 1 = no new backup was stored, 2 = the new backup was stored, but something after it failed.
 set -uo pipefail
 umask 077
 export LC_ALL=C
-
-readonly DUMP_FAILED=10 TIMED_OUT=11 INVALID_ARCHIVE=12 NOT_STORED=13 CLEANUP_FAILED=14 LOCKED=15
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 backup_dir=backups/mongodb
 partial=$backup_dir/.gateKeeper.partial
 container=thegatekeeper-mongodb-backup
-
-log() {
-  echo "MongoDB backup: $1" >&2
-}
+stored=no
 
 fail() {
-  log "$2"
-  exit "$1"
+  trap '' HUP INT TERM
+  echo "mongodb-backup result=failure stored=$stored reason=\"$1\"" >&2
+  if [[ $stored == yes ]]; then
+    exit 2
+  fi
+  exit 1
 }
 
 clean_up() {
   rm -f -- "${partial:?}"
-  timeout --kill-after=10s 60s docker rm --force "$container" > /dev/null 2>&1 9>&-
+  timeout --kill-after=10s 60s docker rm --force --volumes "$container" > /dev/null 2>&1 9>&-
 }
 
 # Complete gzip file, magic number of a mongodump archive, and at least one collection of the gateKeeper database
@@ -37,12 +37,12 @@ is_valid_archive() {
 # Keeps the newest three backups and the newest three from a Sunday; one file can be both.
 # Counts existing files, not calendar days, so missing nights never shrink the history.
 delete_old_backups() {
-  local today=$1 name day nights=0 sundays=0 keep result=0
+  local name day nights=0 sundays=0 keep result=0
   while IFS= read -r name; do
     [[ $name =~ ^gateKeeper-([0-9]{4}-[0-9]{2}-[0-9]{2})\.archive\.gz$ ]] || continue
     day=${BASH_REMATCH[1]}
     if [[ $day > $today ]]; then
-      log "$name is dated in the future and is left alone"
+      echo "mongodb-backup ignored file=$name, it is dated in the future" >&2
       continue
     fi
     keep=false
@@ -56,7 +56,7 @@ delete_old_backups() {
     fi
     if [[ $keep == false ]]; then
       if rm -f -- "${backup_dir:?}/${name:?}"; then
-        log "deleted $name"
+        echo "mongodb-backup deleted file=$name" >&2
       else
         result=1
       fi
@@ -65,17 +65,22 @@ delete_old_backups() {
   return "$result"
 }
 
-install -d -m 700 "$backup_dir" || fail "$NOT_STORED" "cannot create $backup_dir"
-exec 9> "$backup_dir/.lock" || fail "$NOT_STORED" "cannot write to $backup_dir"
-flock --wait "${MONGODB_BACKUP_LOCK_WAIT:-2700}" 9 || fail "$LOCKED" "another run is still active"
-
-trap clean_up EXIT
-trap 'exit 143' HUP INT TERM
-# Left over when the last run was killed or the power failed.
-clean_up
+install -d -m 700 "$backup_dir" || fail "cannot create $backup_dir"
+exec 9> "$backup_dir/.lock" || fail "cannot write to $backup_dir"
+flock --nonblock 9 || fail "another run is still active"
 
 today=$(TZ=Europe/Berlin date +%F)
-backup=$backup_dir/gateKeeper-$today.archive.gz
+name=gateKeeper-$today.archive.gz
+# The job also runs after every boot, which must not replace the good backup of the night.
+if [[ -f $backup_dir/$name ]]; then
+  echo "mongodb-backup result=skipped stored=no reason=\"the backup of today already exists\" file=$name" >&2
+  exit 0
+fi
+
+trap 'trap "" HUP INT TERM; clean_up' EXIT
+trap 'fail "the run was aborted"' HUP INT TERM
+# Left over when the last run was killed or the power failed.
+clean_up
 
 timeout --kill-after=30s "${MONGODB_BACKUP_TIMEOUT:-30m}" \
   docker compose -f docker-compose.backup.yml run --rm -T --name "$container" mongodb-backup \
@@ -83,14 +88,16 @@ timeout --kill-after=30s "${MONGODB_BACKUP_TIMEOUT:-30m}" \
 status=$?
 case $status in
   0) ;;
-  124 | 137) fail "$TIMED_OUT" "the dump did not finish in time or was killed" ;;
-  *) fail "$DUMP_FAILED" "the container did not start or mongodump failed (exit code $status)" ;;
+  64) fail "a backup secret is unreadable, empty or has other characters than letters and digits, see the line above" ;;
+  124 | 137) fail "the dump did not finish in time or was killed" ;;
+  *) fail "the container did not start or mongodump failed with exit code $status, see the lines above" ;;
 esac
 
-is_valid_archive "$partial" || fail "$INVALID_ARCHIVE" "the dump is not a complete archive of the gateKeeper database"
+is_valid_archive "$partial" || fail "the dump is not a complete archive of the gateKeeper database"
 
-{ sync "$partial" && mv -fT "$partial" "$backup" && sync "$backup_dir"; } \
-  || fail "$NOT_STORED" "cannot store $backup"
-log "stored $backup ($(stat -c %s "$backup") bytes)"
+{ sync "$partial" && mv -fT "$partial" "$backup_dir/$name"; } || fail "cannot write $name to the disk"
+stored=yes
+sync "$backup_dir" || fail "cannot write $backup_dir to the disk"
 
-delete_old_backups "$today" || fail "$CLEANUP_FAILED" "old backups could not be deleted"
+delete_old_backups || fail "old backups could not be deleted"
+echo "mongodb-backup result=success stored=yes file=$name bytes=$(stat -c %s "$backup_dir/$name")" >&2
