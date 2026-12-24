@@ -87,15 +87,18 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml logs --since 1h 
 - **Levels:** the backend logs from Information up in production and from Debug up in development. Requests are logged from
   Warning up; the access log of `frontend` lists them, without query strings, the usernames in votes, its own health checks and
   delivered `/_next/static/` files.
-- **Repeats:** the same warning or error of a background worker or health check is logged once per hour. An expired Riot
-  key therefore shows up as status 403 or 401 once per player and hour, and when it stops, the problem is over.
+- **Repeats:** the same warning or error of a background worker or health check is logged once per hour, so an expired Riot
+  key shows up as status 401 or 403 once per player and hour. After a whole round without it, a worker logs "A problem logged
+  before did not occur again". Health checks do not report this.
 - **Size:** Docker keeps at most 5 files of 10 MB per service (`x-logging` in `docker-compose.yml`). The limits apply after the
   next `up -d`, which creates the containers again. This deletes their old logs.
 - **Private data:** the backend replaces the values of its secrets, access tokens and stored values in MongoDB errors with
   `***`. This is a safety net: in new code log only ids, never texts, usernames or addresses.
 
-To see more for a while, start the backend with another level. This creates its container again, so its log starts empty. The
-second command goes back to Information. Do not put `BACKEND_LOG_LEVEL` into `.env`, or it stays.
+To see more for a while, start the backend with another level: `Verbose`, `Debug`, `Information`, `Warning`, `Error` or
+`Fatal`. Any other value, such as `Trace`, stops it at the start. The level then also applies to requests, so usernames in
+addresses reach the log. Changing it creates the container again, so its log starts empty. The second command goes back to
+normal. Do not put `BACKEND_LOG_LEVEL` into `.env`, or it stays.
 
 ```bash
 BACKEND_LOG_LEVEL=Debug docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d the-gate-keeper
@@ -104,21 +107,19 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d the-gate-k
 
 #### Search the logs for secrets
 
-Searches the last 24 hours of every container for the values in `./secrets`. It prints only the name of a secret and where it
-was found, never the value or the line. `sudo` is needed to read the secret files.
+Searches the last 24 hours of all services for the values in `./secrets` and for login tokens. It prints only the name of the
+secret file, the service and the number of lines, never the value. `sudo` is needed to read the files.
 
 ```bash
 sudo scripts/find-secrets-in-logs.sh
 ```
 
-- `FOUND`: the value is in the log. Replace that secret, find out what logged it and create the container again to delete its log.
-  A value shorter than 8 characters counts only as a whole word and may be a coincidence.
-- `Note`: a username, the public VAPID key or the VAPID contact address, which can be in a log for harmless reasons.
-- `lines since`: when the searched log of each container starts. A container that was created again today, or one with a full
-  log, does not cover the whole day.
-- Empty files are listed and skipped. An encoded value (such as base64) is not found.
-
-Other logs can be passed in, for example `journalctl --since yesterday | sudo scripts/find-secrets-in-logs.sh -`.
+- `FOUND`: replace that secret, find out what logged it and create the container again to delete its log. Values under 8
+  characters, usernames (`mongoDbUser`, `keycloak_admin`) and the public `vapid_public_key` and `vapid_subject` can also be
+  there by coincidence or for harmless reasons.
+- `SEARCH INCOMPLETE`: something could not be searched, so the result says nothing.
+- Not found are encoded values (base64, JSON or percent-encoding) and values that Docker split, which it does every 16 KB in a
+  long line. Logs of a container that was created again are gone.
 
 ### Keycloak version
 
@@ -239,8 +240,7 @@ The tests start the real API pipeline in memory with test-signed tokens; MongoDB
 They do not need the secrets or a network connection.
 
 `.github/workflows/ci.yml` builds and tests the backend, checks NuGet and npm for known vulnerabilities,
-generates the contract types, builds the frontend and builds both Docker images (without pushing them). It also tests the
-scripts: `python3 -m unittest discover -s scripts/tests`.
+generates the contract types, builds the frontend and builds both Docker images (without pushing them).
 Dependabot (`.github/dependabot.yml`) opens weekly update PRs for NuGet, npm, Docker and the GitHub Actions.
 
 To build the frontend locally, generate the types first:
