@@ -22,7 +22,7 @@ namespace TheGatekeeper.Server.Tests;
 
 /// <summary>
 /// Starts the real API pipeline (authentication, authorization, endpoints) in memory.
-/// MongoDB, Keycloak, Riot and web push are substitutes, and tokens are validated with a test key.
+/// MongoDB, Keycloak, Riot and web push are substitutes (<see cref="InMemoryGroups"/> stores the groups), and tokens are validated with a test key.
 /// </summary>
 internal sealed class GateKeeperApiFactory : WebApplicationFactory<Program>
 {
@@ -31,6 +31,8 @@ internal sealed class GateKeeperApiFactory : WebApplicationFactory<Program>
     public IKeycloakAdminClient Keycloak { get; } = Substitute.For<IKeycloakAdminClient>();
     public IWheelService Wheel { get; } = Substitute.For<IWheelService>();
     public IWebPushNotificationService Push { get; } = Substitute.For<IWebPushNotificationService>();
+
+    public InMemoryGroups Groups { get; } = new();
 
     private readonly string _environment;
 
@@ -78,7 +80,7 @@ internal sealed class GateKeeperApiFactory : WebApplicationFactory<Program>
             }
 
             services.RemoveAll<IMongoClient>();
-            services.AddSingleton(Substitute.For<IMongoClient>());
+            services.AddSingleton(Groups.Client);
             services.RemoveAll<IRiotApi>();
             services.AddSingleton(Substitute.For<IRiotApi>());
             services.RemoveAll<IVotingService>();

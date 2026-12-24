@@ -12,6 +12,7 @@ using TheGateKeeper.Server.BackgroundWorker;
 using TheGateKeeper.Server.Configuration;
 using TheGateKeeper.Server.ConnectionManager;
 using TheGateKeeper.Server.Endpoints;
+using TheGateKeeper.Server.Groups;
 using TheGateKeeper.Server.InfrastructureService;
 using TheGateKeeper.Server.Keycloak;
 using TheGateKeeper.Server.RiotsApiService;
@@ -47,6 +48,8 @@ builder.Services.AddSingleton<IVotingService, VotingService>();
 builder.Services.AddSingleton<IAppControl, AppControl>();
 builder.Services.AddSingleton<IConnectionManager, ConnectionManager>();
 builder.Services.AddSingleton<IUserVoteRepository, UserVoteRepository>();
+builder.Services.AddSingleton<IGroupRepository, GroupRepository>();
+builder.Services.AddSingleton<IGroupMembership, GroupMembership>();
 builder.Services.AddSingleton<DtoMapper>();
 builder.Services.AddHttpClient();
 builder.Services.AddTransient<RiotApiKeyHandler>();
@@ -120,6 +123,7 @@ builder.Services.AddHostedService<MatchWatcherService>();
 builder.Services.AddSignalR();
 
 builder.Services.AddGateKeeperAuthentication();
+builder.Services.AddUserRateLimit();
 
 // Configure JSON options for minimal APIs
 builder.Services.ConfigureHttpJsonOptions(options =>
@@ -152,6 +156,8 @@ app.UseHttpsRedirection();
 app.UseRouting();
 app.UseAuthentication();
 app.UseAuthorization();
+// After the login check, because the limit counts per user.
+app.UseRateLimiter();
 endpoints.MapHub<EventHub>("/backendUpdate");
 
 endpoints.MapRiotApiEndpoints();
@@ -159,6 +165,7 @@ endpoints.MapAppConfigurationEndpoints();
 endpoints.MapNotificationEndpoints();
 endpoints.MapKeycloakEndpoints();
 endpoints.MapWheelEndpoints();
+endpoints.MapGroupEndpoints();
 
 app.Run();
 

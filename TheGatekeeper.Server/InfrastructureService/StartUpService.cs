@@ -1,5 +1,6 @@
 using MongoDB.Driver;
 using TheGatekeeper.Contracts;
+using TheGateKeeper.Server.Groups;
 using TheGateKeeper.Server.Logging;
 using TheGateKeeper.Server.UserVotes;
 
@@ -20,7 +21,15 @@ namespace TheGateKeeper.Server.InfrastructureService
             _logger = logger;
         }
 
-        public async Task StartAsync(CancellationToken cancellationToken)
+        /// <summary>
+        /// The parts run side by side: a failure in one does not stop the other, and an unreachable database delays the
+        /// start only once.
+        /// </summary>
+        public Task StartAsync(CancellationToken cancellationToken) => Task.WhenAll(
+            PrepareGateKeeperAsync(cancellationToken),
+            CreateGroupIndexAsync(cancellationToken));
+
+        private async Task PrepareGateKeeperAsync(CancellationToken cancellationToken)
         {
             _logger.StartupStarted();
             try
@@ -71,6 +80,23 @@ namespace TheGateKeeper.Server.InfrastructureService
             {
                 // Fails when duplicate usernames already exist; voting still works, but remove the duplicates.
                 _logger.UniqueIndexFailed(UserVoteRepository.CollectionName, ex);
+            }
+        }
+
+        private async Task CreateGroupIndexAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                var model = new CreateIndexModel<GroupDaoV1>(
+                    Builders<GroupDaoV1>.IndexKeys.Ascending(g => g.MemberIds),
+                    new CreateIndexOptions { Name = "memberIds" });
+                await _database.GetCollection<GroupDaoV1>(GroupDaoV1.CollectionName)
+                    .Indexes.CreateOneAsync(model, cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                // Groups work without the index, only slower.
+                _logger.IndexFailed(GroupDaoV1.CollectionName, ex);
             }
         }
 

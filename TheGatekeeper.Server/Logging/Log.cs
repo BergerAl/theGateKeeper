@@ -4,7 +4,8 @@ namespace TheGateKeeper.Server.Logging
     /// Log messages as <see cref="LoggerMessage.Define(LogLevel, EventId, string)"/> delegates (CA1848).
     /// Event ID ranges: 1-99 startup and seeding, 1000-1099 background worker, 1100-1199 scheduled tasks,
     /// 1200-1299 Keycloak, 1300-1399 voting, 1400-1499 web push, 1500-1599 match watcher,
-    /// 1600-1699 app configuration, 1700-1799 standings and history, 1800-1899 wheel.
+    /// 1600-1699 app configuration, 1700-1799 standings and history, 1800-1899 wheel,
+    /// 1900-1999 groups.
     /// </summary>
     internal static class Log
     {
@@ -120,11 +121,14 @@ namespace TheGateKeeper.Server.Logging
         private static readonly Action<ILogger, string, Exception?> s_uniqueIndexFailed =
             LoggerMessage.Define<string>(LogLevel.Error, new EventId(4, nameof(UniqueIndexFailed)),
                 "Could not create the unique index on {Collection}.Username. Remove duplicate usernames.");
+        private static readonly Action<ILogger, string, Exception?> s_indexFailed =
+            LoggerMessage.Define<string>(LogLevel.Error, new EventId(5, nameof(IndexFailed)), "Could not create the index on {Collection}");
 
         public static void StartupStarted(this ILogger logger) => s_startupStarted(logger, null);
         public static void StartupCompleted(this ILogger logger) => s_startupCompleted(logger, null);
         public static void StartupFailed(this ILogger logger, Exception ex) => s_startupFailed(logger, ex);
         public static void UniqueIndexFailed(this ILogger logger, string collection, Exception ex) => s_uniqueIndexFailed(logger, collection, ex);
+        public static void IndexFailed(this ILogger logger, string collection, Exception ex) => s_indexFailed(logger, collection, ex);
 
         // Background worker 1000-1099
         private static readonly Action<ILogger, Exception?> s_checkingPlayerList =
@@ -255,5 +259,11 @@ namespace TheGateKeeper.Server.Logging
         public static void PushSubscriptionExpired(this ILogger logger, string userId) => s_pushSubscriptionExpired(logger, userId, null);
         public static void PushSubscriptionRemovalFailed(this ILogger logger, string userId, Exception ex) => s_pushSubscriptionRemovalFailed(logger, userId, ex);
         public static void PushFailed(this ILogger logger, string userId, Exception ex) => s_pushFailed(logger, userId, ex);
+
+        // Groups 1900-1999: ids only, never names
+        private static readonly Action<ILogger, string, string, Exception?> s_groupRequestFailed =
+            LoggerMessage.Define<string, string>(LogLevel.Error, new EventId(1900, nameof(GroupRequestFailed)), "A group request of user {UserId} for group {GroupId} failed");
+
+        public static void GroupRequestFailed(this ILogger logger, string userId, string groupId, Exception ex) => s_groupRequestFailed(logger, userId, groupId, ex);
     }
 }
