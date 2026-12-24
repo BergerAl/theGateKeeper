@@ -2,6 +2,7 @@
 
 import { useMemo } from 'react';
 import { useAuth } from 'react-oidc-context';
+import { useAppSelector } from '@/store/hooks';
 
 /**
  * What the logged-in user may see and do in the UI.
@@ -16,8 +17,10 @@ export interface Abilities {
     accessToken: string | undefined;
     /** Vote for registered users, see the user list and the voting results. */
     canUseMemberArea: boolean;
-    /** Recipes and places. Extend this rule for group members; menu and pages follow it. */
+    /** Recipes and places: the admin and everyone in at least one group. */
     canUseCollections: boolean;
+    /** Whether canUseCollections is known yet. After a failed refresh the last known groups still count as ready. */
+    collectionsState: 'loading' | 'failed' | 'ready';
     /** Admin page: configuration, wheel, broadcasts, vote reset. */
     isAdmin: boolean;
 }
@@ -66,17 +69,22 @@ export function useAbilities(): Abilities {
     const auth = useAuth();
     const accessToken = auth.user?.access_token;
     const username = auth.user?.profile?.preferred_username as string | undefined;
+    const userId = auth.user?.profile?.sub;
+    const groups = useAppSelector(state => state.groupsSlice);
 
     return useMemo(() => {
         const isAdmin = auth.isAuthenticated && isAdminToken(accessToken);
+        const myGroups = groups.userId === userId ? groups.myGroups : undefined;
+        const failed = groups.userId === userId && groups.failed;
         return {
             isLoading: auth.isLoading,
             isAuthenticated: auth.isAuthenticated,
             username,
             accessToken,
             canUseMemberArea: auth.isAuthenticated,
-            canUseCollections: isAdmin,
+            canUseCollections: isAdmin || (auth.isAuthenticated && !!myGroups?.length),
+            collectionsState: isAdmin || !auth.isAuthenticated || myGroups ? 'ready' : failed ? 'failed' : 'loading',
             isAdmin,
         };
-    }, [auth.isLoading, auth.isAuthenticated, username, accessToken]);
+    }, [auth.isLoading, auth.isAuthenticated, username, userId, accessToken, groups]);
 }

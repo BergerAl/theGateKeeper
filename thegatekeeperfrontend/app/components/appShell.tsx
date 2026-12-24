@@ -15,6 +15,7 @@ import { endlessRetryPolicy, keepConnected } from '../common/liveConnection';
 import { cleanAddressBar, safeReturnAddress } from '../common/loginReturn';
 import { isCollectionsPage, isIndependentPage } from '../common/routes';
 import { useHealthCheck } from '../common/useHealthCheck';
+import { useMyGroups } from '../common/useMyGroups';
 import ResponsiveAppBar from './appBar';
 import { ChartComponent } from './chartComponent';
 import { ControlPanel } from './controlPanel';
@@ -77,6 +78,8 @@ export const AppShell: React.FC<AppShellProps> = ({ isReturning, returnTo, child
 
     // Every login arrives at the start page, also one that returns to recipes or places.
     useHealthCheck(!loginPending && !isReturning && !isCollectionsPage(pathname));
+
+    useMyGroups();
 
     // A failed login skips onSigninCallback: clean the address and go back here instead.
     useEffect(() => {

@@ -1,12 +1,14 @@
 import { configureStore } from '@reduxjs/toolkit'
 import viewStateSlice from './features/baseComponentsSlice'
 import userSlice from './features/userSlice'
+import groupsSlice from './features/groupsSlice'
 
 export const makeStore = () => {
   return configureStore({
     reducer: {
         viewStateSlice: viewStateSlice,
-        userSlice: userSlice
+        userSlice: userSlice,
+        groupsSlice: groupsSlice
     }
   })
 }

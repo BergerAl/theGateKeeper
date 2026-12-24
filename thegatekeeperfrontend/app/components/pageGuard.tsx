@@ -11,6 +11,7 @@ import { useAppSelector } from '@/store/hooks';
 import { Ability, hasAbility, useAbilities } from '../common/abilities';
 import { loginReturnState } from '../common/loginReturn';
 import { fallbackRoute, isTabEnabled, normalizePath } from '../common/routes';
+import { useLoadMyGroups } from '../common/useMyGroups';
 import { NavigationTab } from '@/store/features/userSlice';
 
 interface PageGuardProps {
@@ -29,6 +30,7 @@ interface PageGuardProps {
 export const PageGuard: React.FC<PageGuardProps> = ({ requires, tab, loginPrompt = 'Please login to join the game', children }) => {
     const abilities = useAbilities();
     const auth = useAuth();
+    const loadMyGroups = useLoadMyGroups();
     const router = useRouter();
     const pathname = usePathname();
     const enabledTabs = useAppSelector(state => state.viewStateSlice.appConfiguration.enabledTabs);
@@ -76,6 +78,23 @@ export const PageGuard: React.FC<PageGuardProps> = ({ requires, tab, loginPrompt
                 <Button variant="contained" onClick={() => auth.signinRedirect({ state: loginReturnState() })}>
                     Login
                 </Button>
+            </Box>
+        );
+    }
+
+    if (requires === 'collections' && abilities.collectionsState === 'loading') {
+        return (
+            <Box sx={{ display: 'flex', justifyContent: 'center', mt: 4 }}>
+                <CircularProgress />
+            </Box>
+        );
+    }
+
+    if (requires === 'collections' && abilities.collectionsState === 'failed') {
+        return (
+            <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, mt: 4, px: 2 }}>
+                <Typography color="error">Your groups could not be loaded. Please try again.</Typography>
+                <Button variant="contained" onClick={loadMyGroups}>Try again</Button>
             </Box>
         );
     }
