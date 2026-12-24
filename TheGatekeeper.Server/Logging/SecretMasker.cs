@@ -61,7 +61,7 @@ namespace TheGateKeeper.Server.Logging
             }
         }
 
-        [GeneratedRegex(@"\beyJ[\w-]+\.[\w-]+\.[\w-]*")]
+        [GeneratedRegex(@"eyJ[\w-]+\.[\w-]+\.[\w-]*")]
         private static partial Regex JsonWebToken();
 
         /// <summary>

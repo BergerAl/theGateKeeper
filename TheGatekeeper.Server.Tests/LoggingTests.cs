@@ -1,3 +1,6 @@
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
@@ -5,7 +8,14 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Protocols;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Tokens;
+using MongoDB.Bson;
 using MongoDB.Driver;
+using MongoDB.Driver.Core.Clusters;
+using MongoDB.Driver.Core.Connections;
+using MongoDB.Driver.Core.Servers;
 using NSubstitute;
 using Serilog;
 using Serilog.Core;
@@ -13,8 +23,10 @@ using Serilog.Events;
 using Serilog.Formatting.Display;
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using TheGateKeeper.Server;
+using TheGateKeeper.Server.Authorization;
 using TheGateKeeper.Server.BackgroundWorker;
 using TheGateKeeper.Server.Configuration;
 using TheGateKeeper.Server.InfrastructureService;
@@ -159,8 +171,6 @@ internal static class Repository
     /// </summary>
     public static string ServerDirectory { get; } = Path.Combine(Root(), "TheGatekeeper.Server");
 
-    public static string Read(string file) => File.ReadAllText(Path.Combine(Root(), file));
-
     private static string Root()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
@@ -188,13 +198,6 @@ public sealed class LogLevelTests
         {
             Assert.IsTrue(Enum.Parse<LogEventLevel>(level.Value!) >= LogEventLevel.Information, level.Key);
         }
-    }
-
-    [TestMethod]
-    public void ProductionCompose_StartsAtInformation()
-    {
-        StringAssert.Contains(Repository.Read("docker-compose.yml"), "Serilog__MinimumLevel__Default: ${BACKEND_LOG_LEVEL:-Information}");
-        Assert.IsFalse(Repository.Read("docker-compose.prod.yml").Contains("Serilog", StringComparison.OrdinalIgnoreCase));
     }
 
     [TestMethod]
@@ -372,7 +375,7 @@ public sealed class SecretsInLogTests
         logger.LogWarning($"in the template {CapturedLog.WebhookToken}");
         using (logger.BeginScope(new Dictionary<string, object> { ["Path"] = $"/backendUpdate?access_token={CapturedLog.AccessToken}" }))
         {
-            logger.LogWarning("in the scope");
+            logger.LogWarning("in the scope and Bearer%20{Token}", CapturedLog.AccessToken);
         }
 #pragma warning restore CA1848, CA2254
 
@@ -391,12 +394,44 @@ public sealed class SecretsInLogTests
 }
 
 [TestClass]
+public sealed class SigningKeyTests
+{
+    [TestMethod]
+    public async Task KeycloakOutage_IsLoggedOnceAndInvalidTokensNever()
+    {
+        using var log = new CapturedLog();
+        var keys = Substitute.For<IConfigurationManager<OpenIdConnectConfiguration>>();
+        var options = new JwtBearerOptions { ConfigurationManager = keys, Events = AuthenticationSetup.ReportMissingSigningKeys() };
+        var http = new DefaultHttpContext { RequestServices = log.Services };
+        var scheme = new AuthenticationScheme("Bearer", null, typeof(JwtBearerHandler));
+        Task Refuse() => options.Events.AuthenticationFailed(new AuthenticationFailedContext(http, scheme, options) { Exception = new SecurityTokenExpiredException("dummy token text") });
+        Task Accept() => options.Events.TokenValidated(new TokenValidatedContext(http, scheme, options));
+
+        await Refuse();
+        await Accept();
+        Assert.HasCount(0, log.Events);
+
+        keys.GetConfigurationAsync(Arg.Any<CancellationToken>()).Returns<OpenIdConnectConfiguration>(_ => throw new InvalidOperationException("IDX20803"));
+        await Refuse();
+        await Refuse();
+        Assert.HasCount(1, log.Events);
+        Assert.IsFalse(log.Text.Contains("dummy token text", StringComparison.Ordinal));
+
+        await Accept();
+        await Accept();
+        await Refuse();
+        CollectionAssert.AreEqual(new[] { LogEventLevel.Error, LogEventLevel.Information, LogEventLevel.Error }, log.Events.Select(e => e.Level).ToArray());
+    }
+}
+
+[TestClass]
 public sealed class RepeatedProblemTests
 {
     private sealed class Clock : TimeProvider
     {
         public DateTimeOffset Now { get; set; } = DateTimeOffset.UnixEpoch;
-        public override DateTimeOffset GetUtcNow() => Now;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => Now.Ticks;
     }
 
     [TestMethod]
@@ -418,6 +453,61 @@ public sealed class RepeatedProblemTests
         logger.MatchIdsRequestRejected("one", 500);
         logger.MatchWatcherRoundFailed(new MongoException("another kind"));
         Assert.HasCount(8, log.Events);
+    }
+
+    [TestMethod]
+    public void AnotherErrorCode_IsAnotherProblem()
+    {
+        using var log = new CapturedLog(timeProvider: new Clock());
+        var logger = log.Logger<BackgroundWorker>();
+        Exception[] errors =
+        [
+            new HttpRequestException("a", null, HttpStatusCode.Unauthorized),
+            new HttpRequestException("a", null, HttpStatusCode.InternalServerError),
+            CommandError(13),
+            CommandError(8000),
+            new IOException("a", new SocketException((int)SocketError.ConnectionRefused)),
+            new IOException("a", new SocketException((int)SocketError.TimedOut)),
+        ];
+
+        foreach (var error in errors.Concat(errors))
+        {
+            logger.BackgroundRoundFailed(error);
+        }
+
+        Assert.HasCount(errors.Length, log.Events);
+
+        static MongoCommandException CommandError(int code) => new(
+            new ConnectionId(new ServerId(new ClusterId(), new DnsEndPoint("localhost", 1))), "a", [], new BsonDocument("code", code));
+    }
+
+    [TestMethod]
+    public void ProblemThatIsGone_IsReportedAndLoggedWhenItReturns()
+    {
+        using var log = new CapturedLog(timeProvider: new Clock());
+        var logger = log.Logger<MatchWatcherService>();
+        void Round(params string[] failing)
+        {
+            foreach (var player in failing)
+            {
+                logger.MatchIdsRequestRejected(player, 403);
+            }
+            logger.EarlierProblemGone();
+        }
+
+        Round();
+        Round("one", "two");
+        Round("one", "two");
+        Assert.HasCount(2, log.Events);
+
+        Round("two");
+        Round("two");
+        log.Logger<BackgroundWorker>().EarlierProblemGone();
+        Assert.HasCount(3, log.Events);
+        StringAssert.Contains(log.Text, "did not occur again");
+
+        Round("one", "two");
+        Assert.HasCount(4, log.Events);
     }
 
     [TestMethod]

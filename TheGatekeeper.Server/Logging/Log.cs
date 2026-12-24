@@ -178,6 +178,14 @@ namespace TheGateKeeper.Server.Logging
         private static readonly Action<ILogger, Exception?> s_discordMessageFailed =
             LoggerMessage.Define(LogLevel.Error, new EventId(1021, nameof(DiscordMessageFailed)), "Sending the Discord message failed");
 
+        internal const string EarlierProblemGoneMessage = "A problem logged before did not occur again in a whole round";
+        private static readonly Action<ILogger, Exception?> s_earlierProblemGone =
+            LoggerMessage.Define(LogLevel.Information, new EventId(1022, nameof(EarlierProblemGone)), EarlierProblemGoneMessage);
+
+        /// <summary>
+        /// Call it at the end of every round. <see cref="RepeatedProblemFilter"/> drops it unless a problem is gone.
+        /// </summary>
+        public static void EarlierProblemGone(this ILogger logger) => s_earlierProblemGone(logger, null);
         public static void CheckingPlayerList(this ILogger logger) => s_checkingPlayerList(logger, null);
         public static void AddingPlayer(this ILogger logger, string userName, string tag) => s_addingPlayer(logger, userName, tag, null);
         public static void PlayerUpdateFailed(this ILogger logger, string userName, Exception ex) => s_playerUpdateFailed(logger, userName, ex);
@@ -237,6 +245,14 @@ namespace TheGateKeeper.Server.Logging
         public static void KeycloakUsersUnavailable(this ILogger logger, Exception ex) => s_keycloakUsersUnavailable(logger, ex);
         public static void VoteTargetUnavailable(this ILogger logger, Exception ex) => s_voteTargetUnavailable(logger, ex);
 
+        private static readonly Action<ILogger, Exception?> s_signingKeysUnavailable =
+            LoggerMessage.Define(LogLevel.Error, new EventId(1203, nameof(SigningKeysUnavailable)), "The signing keys cannot be read from Keycloak, every login is refused");
+        private static readonly Action<ILogger, Exception?> s_loginsWorkAgain =
+            LoggerMessage.Define(LogLevel.Information, new EventId(1204, nameof(LoginsWorkAgain)), "The signing keys were read from Keycloak, logins work again");
+
+        public static void SigningKeysUnavailable(this ILogger logger, Exception ex) => s_signingKeysUnavailable(logger, ex);
+        public static void LoginsWorkAgain(this ILogger logger) => s_loginsWorkAgain(logger, null);
+
         // Voting 1300-1399
         private static readonly Action<ILogger, Exception?> s_playerVoteFailed =
             LoggerMessage.Define(LogLevel.Error, new EventId(1300, nameof(PlayerVoteFailed)), "Voting for a player failed");
@@ -257,6 +273,10 @@ namespace TheGateKeeper.Server.Logging
         private static readonly Action<ILogger, string, Exception?> s_pushFailed =
             LoggerMessage.Define<string>(LogLevel.Error, new EventId(1403, nameof(PushFailed)), "Sending a push notification to user {UserId} failed");
 
+        private static readonly Action<ILogger, string, int, Exception?> s_pushRejected =
+            LoggerMessage.Define<string, int>(LogLevel.Error, new EventId(1404, nameof(PushRejected)), "The push service refused a notification to user {UserId} with status {StatusCode}");
+
+        public static void PushRejected(this ILogger logger, string userId, int statusCode) => s_pushRejected(logger, userId, statusCode, null);
         public static void PushRecipientsUnavailable(this ILogger logger, Exception ex) => s_pushRecipientsUnavailable(logger, ex);
         public static void PushSubscriptionExpired(this ILogger logger, string userId) => s_pushSubscriptionExpired(logger, userId, null);
         public static void PushSubscriptionRemovalFailed(this ILogger logger, string userId, Exception ex) => s_pushSubscriptionRemovalFailed(logger, userId, ex);

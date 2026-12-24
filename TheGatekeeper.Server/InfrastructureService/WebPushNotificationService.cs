@@ -136,6 +136,11 @@ namespace TheGateKeeper.Server.InfrastructureService
                     _logger.PushSubscriptionRemovalFailed(sub.UserId, cleanupEx);
                 }
             }
+            catch (WebPushException ex)
+            {
+                // Without the exception: it repeats the answer of the push service.
+                _logger.PushRejected(sub.UserId, (int)ex.StatusCode);
+            }
             catch (Exception ex)
             {
                 _logger.PushFailed(sub.UserId, ex);
