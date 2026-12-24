@@ -130,19 +130,21 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 builder.Services.AddOpenApi();
 
 var app = builder.Build();
+// Every endpoint is mapped here, so that the public list applies to it.
+var endpoints = app.MapWithPublicList();
 if (app.Environment.IsDevelopment())
 {
-    app.MapOpenApi();
+    endpoints.MapOpenApi();
     app.UseSwaggerUI(options => options.SwaggerEndpoint("/openapi/v1.json", "TheGateKeeper API"));
     app.UseCors(DevFrontendCorsPolicy);
 }
 
-app.MapHealthChecks("/api/health", new HealthCheckOptions
+endpoints.MapHealthChecks("/api/health", new HealthCheckOptions
 {
     Predicate = _ => true,
 });
 // Liveness only: answers as long as the process runs, without calling MongoDB or Riot.
-app.MapHealthChecks("/api/health/live", new HealthCheckOptions
+endpoints.MapHealthChecks("/api/health/live", new HealthCheckOptions
 {
     Predicate = _ => false,
 });
@@ -150,13 +152,13 @@ app.UseHttpsRedirection();
 app.UseRouting();
 app.UseAuthentication();
 app.UseAuthorization();
-app.MapHub<EventHub>("/backendUpdate");
+endpoints.MapHub<EventHub>("/backendUpdate");
 
-app.MapRiotApiEndpoints();
-app.MapAppConfigurationEndpoints();
-app.MapNotificationEndpoints();
-app.MapKeycloakEndpoints();
-app.MapWheelEndpoints();
+endpoints.MapRiotApiEndpoints();
+endpoints.MapAppConfigurationEndpoints();
+endpoints.MapNotificationEndpoints();
+endpoints.MapKeycloakEndpoints();
+endpoints.MapWheelEndpoints();
 
 app.Run();
 

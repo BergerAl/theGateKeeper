@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Options;
 using TheGateKeeper.Server.Configuration;
 
@@ -50,6 +51,8 @@ namespace TheGateKeeper.Server.Authorization
                 });
 
             services.AddAuthorizationBuilder()
+                // Login by default: applies to every endpoint that is not in PublicEndpoints.
+                .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build())
                 .AddPolicy(Policies.Admin, policy => policy
                     .RequireAuthenticatedUser()
                     .RequireAssertion(context => KeycloakClaims.IsAdmin(context.User)));

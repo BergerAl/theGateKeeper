@@ -32,8 +32,11 @@ internal sealed class GateKeeperApiFactory : WebApplicationFactory<Program>
     public IWheelService Wheel { get; } = Substitute.For<IWheelService>();
     public IWebPushNotificationService Push { get; } = Substitute.For<IWebPushNotificationService>();
 
-    public GateKeeperApiFactory()
+    private readonly string _environment;
+
+    public GateKeeperApiFactory(string environment = "Testing")
     {
+        _environment = environment;
         AppControl.GetConfigurationAsync().Returns(new AppConfigurationDtoV1 { VotingDisabled = false, VoteBlockCooldownSeconds = 1 });
     }
 
@@ -49,7 +52,7 @@ internal sealed class GateKeeperApiFactory : WebApplicationFactory<Program>
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
-        builder.UseEnvironment("Testing");
+        builder.UseEnvironment(_environment);
         // Added after appsettings.json, so these win over the production values.
         builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
         {
