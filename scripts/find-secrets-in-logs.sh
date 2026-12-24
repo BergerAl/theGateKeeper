@@ -15,11 +15,12 @@ value_of() {
   sed $'1s/^\xEF\xBB\xBF//; s/^[[:space:]]*//; s/[[:space:]]*$//; /^$/d; '"$part" "$1"
 }
 
-# grep gets the values through a pipe, so they are in no process argument.
+# search <name> <kind of pattern> <command that prints the patterns>
+# The command runs again for every service, because a pipe can be read only once. No value is in a process argument.
 search() {
   local service count
   for service in $services; do
-    count=$(grep --text --count "${@:2}" "$logs/$service")
+    count=$("${@:3}" | grep --text --count "$2" --file=- "$logs/$service")
     (($? < 2)) || fail "the log of $service cannot be searched for $1"
     ((count == 0)) || { echo "FOUND $1 in $service: $count lines"; found=1; }
   done
@@ -40,11 +41,11 @@ done
 for file in secrets/*; do
   [[ -f $file && -r $file ]] || fail "$file cannot be read, use sudo"
   if value_of "$file" | grep --count . > /dev/null; then
-    search "${file##*/}" --fixed-strings --file=<(value_of "$file")
+    search "${file##*/}" --fixed-strings value_of "$file"
   else
     [[ $file == */discordWebhook || $file == */vapid_* ]] || fail "$file is empty"
   fi
 done
-search "a login token" --extended-regexp 'eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]'
+search "a login token" --extended-regexp echo 'eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]'
 ((found)) && exit 1
 echo "No secrets found"
