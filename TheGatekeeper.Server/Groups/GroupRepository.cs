@@ -3,11 +3,12 @@ using MongoDB.Driver;
 
 namespace TheGateKeeper.Server.Groups
 {
-    internal enum AddMemberResult
+    internal enum GroupChange
     {
-        Added,
+        Done,
         GroupNotFound,
-        GroupFull,
+        NameTaken,
+        LimitReached,
     }
 
     /// <summary>
@@ -18,11 +19,10 @@ namespace TheGateKeeper.Server.Groups
     {
         Task<IReadOnlyList<GroupDaoV1>> GetAllAsync(CancellationToken cancellationToken);
 
-        /// <returns>The new group, or null when the maximum number of groups is reached.</returns>
-        Task<GroupDaoV1?> TryCreateAsync(string name, CancellationToken cancellationToken);
+        /// <returns>The new group only when the change is done.</returns>
+        Task<(GroupChange Change, GroupDaoV1? Group)> CreateAsync(string name, CancellationToken cancellationToken);
 
-        /// <returns>False when the group does not exist.</returns>
-        Task<bool> RenameAsync(string groupId, string name, CancellationToken cancellationToken);
+        Task<GroupChange> RenameAsync(string groupId, string name, CancellationToken cancellationToken);
 
         /// <returns>False when the group does not exist.</returns>
         Task<bool> DeleteAsync(string groupId, CancellationToken cancellationToken);
@@ -30,7 +30,7 @@ namespace TheGateKeeper.Server.Groups
         /// <summary>
         /// Adding someone who is already a member succeeds and changes nothing.
         /// </summary>
-        Task<AddMemberResult> AddMemberAsync(string groupId, string userId, CancellationToken cancellationToken);
+        Task<GroupChange> AddMemberAsync(string groupId, string userId, CancellationToken cancellationToken);
 
         /// <summary>
         /// Removing someone who is not a member succeeds and changes nothing.
@@ -58,23 +58,46 @@ namespace TheGateKeeper.Server.Groups
             return await _collection.Find(s_filter.Empty).ToListAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        public async Task<GroupDaoV1?> TryCreateAsync(string name, CancellationToken cancellationToken)
+        public async Task<(GroupChange Change, GroupDaoV1? Group)> CreateAsync(string name, CancellationToken cancellationToken)
         {
-            // Two creates at the same moment can exceed the limit by one, which does no harm.
+            // Creates at the same moment can exceed the limit by a few, which does no harm.
             var count = await _collection.CountDocumentsAsync(s_filter.Empty, cancellationToken: cancellationToken).ConfigureAwait(false);
             if (count >= MaxGroups)
             {
-                return null;
+                return (GroupChange.LimitReached, null);
             }
 
             var now = UtcNow;
             var group = new GroupDaoV1 { Id = ObjectId.GenerateNewId().ToString(), Name = name, CreatedAt = now, UpdatedAt = now };
-            await _collection.InsertOneAsync(group, cancellationToken: cancellationToken).ConfigureAwait(false);
-            return group;
+            try
+            {
+                await _collection.InsertOneAsync(group, cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+            catch (MongoWriteException ex) when (IsNameTaken(ex))
+            {
+                return (GroupChange.NameTaken, null);
+            }
+            return (GroupChange.Done, group);
         }
 
-        public Task<bool> RenameAsync(string groupId, string name, CancellationToken cancellationToken) =>
-            UpdateAsync(groupId, s_filter.Empty, s_update.Set(g => g.Name, name), cancellationToken);
+        public async Task<GroupChange> RenameAsync(string groupId, string name, CancellationToken cancellationToken)
+        {
+            try
+            {
+                return await UpdateAsync(groupId, s_filter.Empty, s_update.Set(g => g.Name, name), cancellationToken).ConfigureAwait(false)
+                    ? GroupChange.Done
+                    : GroupChange.GroupNotFound;
+            }
+            catch (MongoWriteException ex) when (IsNameTaken(ex))
+            {
+                return GroupChange.NameTaken;
+            }
+        }
+
+        /// <summary>
+        /// The unique index on the name, created at startup, rejects the second of two equal names.
+        /// </summary>
+        private static bool IsNameTaken(MongoWriteException ex) => ex.WriteError?.Category == ServerErrorCategory.DuplicateKey;
 
         public async Task<bool> DeleteAsync(string groupId, CancellationToken cancellationToken)
         {
@@ -84,13 +107,14 @@ namespace TheGateKeeper.Server.Groups
             }
 
             // Steps 7 and 8: make the recipes and places of this group personal here, before the group is deleted.
-            // First empty MemberIds, which ends the access; then clear the group id on the entries; delete the group
-            // last. If a step fails, the group is still in the list and the admin can delete it again.
+            // Empty MemberIds, which ends the access; clear the group id on the entries; delete the group. Up to here a
+            // failure leaves the group in the list, and the admin can delete it again. Then clear the entries once
+            // more, for a save that had passed its membership check before MemberIds was emptied.
             var result = await _collection.DeleteOneAsync(s_filter.Eq(g => g.Id, groupId), cancellationToken).ConfigureAwait(false);
             return result.DeletedCount == 1;
         }
 
-        public async Task<AddMemberResult> AddMemberAsync(string groupId, string userId, CancellationToken cancellationToken)
+        public async Task<GroupChange> AddMemberAsync(string groupId, string userId, CancellationToken cancellationToken)
         {
             // The filter is part of the update, so concurrent adds cannot exceed the limit.
             var hasRoom = s_filter.Or(
@@ -98,13 +122,13 @@ namespace TheGateKeeper.Server.Groups
                 s_filter.Exists($"{nameof(GroupDaoV1.MemberIds)}.{MaxMembers - 1}", false));
             if (await UpdateAsync(groupId, hasRoom, s_update.AddToSet(g => g.MemberIds, userId), cancellationToken).ConfigureAwait(false))
             {
-                return AddMemberResult.Added;
+                return GroupChange.Done;
             }
 
             return IsGroupId(groupId)
                 && await _collection.CountDocumentsAsync(s_filter.Eq(g => g.Id, groupId), cancellationToken: cancellationToken).ConfigureAwait(false) > 0
-                    ? AddMemberResult.GroupFull
-                    : AddMemberResult.GroupNotFound;
+                    ? GroupChange.LimitReached
+                    : GroupChange.GroupNotFound;
         }
 
         public Task<bool> RemoveMemberAsync(string groupId, string userId, CancellationToken cancellationToken) =>

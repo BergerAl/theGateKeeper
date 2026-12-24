@@ -9,7 +9,6 @@ namespace TheGateKeeper.Server.Groups
 {
     public static class GroupEndpoints
     {
-        internal const int MaxNameLength = 50;
         private const int MaxUsernameLength = 255;
 
         public static IEndpointRouteBuilder MapGroupEndpoints(this IEndpointRouteBuilder endpoints)
@@ -57,8 +56,14 @@ namespace TheGateKeeper.Server.Groups
         /// <summary>
         /// Lists the groups of the calling user, with id and name only.
         /// </summary>
-        internal static async Task<IResult> GetMineAsync(ClaimsPrincipal user, IGroupMembership membership, CancellationToken cancellationToken)
+        internal static async Task<IResult> GetMineAsync(ClaimsPrincipal user, IGroupMembership membership, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
         {
+            if (string.IsNullOrWhiteSpace(KeycloakClaims.GetSubject(user)))
+            {
+                CreateLogger(loggerFactory).TokenWithoutUserId();
+                return Results.Unauthorized();
+            }
+
             var groups = await membership.GetGroupsAsync(user, cancellationToken).ConfigureAwait(false);
             return Results.Ok(groups
                 .OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase)
@@ -66,22 +71,23 @@ namespace TheGateKeeper.Server.Groups
         }
 
         /// <summary>
-        /// Lists all groups with their members. Admins only.
+        /// Lists all groups with their members, without usernames while Keycloak does not answer. Admins only.
         /// </summary>
         internal static async Task<IResult> GetAllAsync(IGroupRepository repository, IKeycloakAdminClient keycloak, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
         {
             var groups = await repository.GetAllAsync(cancellationToken).ConfigureAwait(false);
-            IReadOnlyList<KeycloakUser> users;
+            Dictionary<string, string>? usernames = null;
             try
             {
-                users = await keycloak.GetUsersAsync(cancellationToken).ConfigureAwait(false);
+                var users = await keycloak.GetUsersAsync(cancellationToken).ConfigureAwait(false);
+                usernames = users.ToDictionary(u => u.Id, u => u.Username, StringComparer.Ordinal);
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
-                return KeycloakUnavailable(loggerFactory, ex);
+                // Members can still be removed by their id.
+                CreateLogger(loggerFactory).KeycloakUsersUnavailable(ex);
             }
 
-            var usernames = users.ToDictionary(u => u.Id, u => u.Username, StringComparer.Ordinal);
             return Results.Ok(groups
                 .OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase)
                 .Select(g => new GroupDtoV1
@@ -89,7 +95,12 @@ namespace TheGateKeeper.Server.Groups
                     Id = g.Id,
                     Name = g.Name,
                     Members = g.MemberIds
-                        .Select(id => new GroupMemberDtoV1 { UserId = id, Username = usernames.GetValueOrDefault(id) })
+                        .Select(id => new GroupMemberDtoV1
+                        {
+                            UserId = id,
+                            Username = usernames?.GetValueOrDefault(id),
+                            AccountDeleted = usernames?.ContainsKey(id) == false,
+                        })
                         .OrderBy(m => m.Username, StringComparer.OrdinalIgnoreCase)
                         .ToList(),
                 }));
@@ -100,15 +111,18 @@ namespace TheGateKeeper.Server.Groups
         /// </summary>
         internal static async Task<IResult> CreateAsync([FromBody] GroupNameDtoV1 body, IGroupRepository repository, CancellationToken cancellationToken)
         {
-            if (!TryReadName(body, out var name))
+            if (!GroupName.TryRead(body.Name, out var name))
             {
                 return InvalidName();
             }
 
-            var group = await repository.TryCreateAsync(name, cancellationToken).ConfigureAwait(false);
-            return group is null
-                ? Results.Conflict(new { message = $"There can be at most {GroupRepository.MaxGroups} groups." })
-                : Results.Created($"/api/groups/{group.Id}", new GroupDtoV1 { Id = group.Id, Name = group.Name });
+            var (change, group) = await repository.CreateAsync(name, cancellationToken).ConfigureAwait(false);
+            return change switch
+            {
+                GroupChange.Done => Results.Created($"/api/groups/{group!.Id}", new GroupDtoV1 { Id = group.Id, Name = group.Name }),
+                GroupChange.NameTaken => NameTaken(),
+                _ => Results.Conflict(new { message = $"There can be at most {GroupRepository.MaxGroups} groups." }),
+            };
         }
 
         /// <summary>
@@ -116,14 +130,17 @@ namespace TheGateKeeper.Server.Groups
         /// </summary>
         internal static async Task<IResult> RenameAsync(string groupId, [FromBody] GroupNameDtoV1 body, IGroupRepository repository, CancellationToken cancellationToken)
         {
-            if (!TryReadName(body, out var name))
+            if (!GroupName.TryRead(body.Name, out var name))
             {
                 return InvalidName();
             }
 
-            return await repository.RenameAsync(groupId, name, cancellationToken).ConfigureAwait(false)
-                ? Results.NoContent()
-                : GroupNotFound();
+            return await repository.RenameAsync(groupId, name, cancellationToken).ConfigureAwait(false) switch
+            {
+                GroupChange.Done => Results.NoContent(),
+                GroupChange.NameTaken => NameTaken(),
+                _ => GroupNotFound(),
+            };
         }
 
         /// <summary>
@@ -169,8 +186,8 @@ namespace TheGateKeeper.Server.Groups
 
             return await repository.AddMemberAsync(groupId, user.Id, cancellationToken).ConfigureAwait(false) switch
             {
-                AddMemberResult.Added => Results.NoContent(),
-                AddMemberResult.GroupFull => Results.Conflict(new { message = $"A group can have at most {GroupRepository.MaxMembers} members." }),
+                GroupChange.Done => Results.NoContent(),
+                GroupChange.LimitReached => Results.Conflict(new { message = $"A group can have at most {GroupRepository.MaxMembers} members." }),
                 _ => GroupNotFound(),
             };
         }
@@ -185,14 +202,10 @@ namespace TheGateKeeper.Server.Groups
                 : GroupNotFound();
         }
 
-        private static bool TryReadName(GroupNameDtoV1 body, out string name)
-        {
-            name = body.Name?.Trim() ?? "";
-            return name.Length is > 0 and <= MaxNameLength && !name.Any(char.IsControl);
-        }
-
         private static IResult InvalidName() =>
-            Results.BadRequest(new { message = $"The name must have 1 to {MaxNameLength} characters on one line." });
+            Results.BadRequest(new { message = $"The name must have 1 to {GroupName.MaxLength} visible characters on one line." });
+
+        private static IResult NameTaken() => Results.Conflict(new { message = "There is already a group with this name." });
 
         private static IResult GroupNotFound() => Results.NotFound(new { message = "This group does not exist." });
 

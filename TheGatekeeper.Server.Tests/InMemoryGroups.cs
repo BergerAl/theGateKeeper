@@ -1,7 +1,12 @@
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
+using MongoDB.Driver.Core.Clusters;
+using MongoDB.Driver.Core.Connections;
+using MongoDB.Driver.Core.Servers;
 using NSubstitute;
+using System.Net;
+using System.Reflection;
 using TheGateKeeper.Server.Groups;
 
 namespace TheGatekeeper.Server.Tests;
@@ -37,7 +42,7 @@ internal sealed class InMemoryGroups
         collection.FindAsync(Arg.Any<FilterDefinition<GroupDaoV1>>(), Arg.Any<FindOptions<GroupDaoV1, GroupDaoV1>>(), Arg.Any<CancellationToken>())
             .Returns(call => Run(() => Cursor(Matching(call.Arg<FilterDefinition<GroupDaoV1>>()))));
         collection.InsertOneAsync(Arg.Any<GroupDaoV1>(), Arg.Any<InsertOneOptions>(), Arg.Any<CancellationToken>())
-            .Returns(call => Run(() => { _documents.Add(call.Arg<GroupDaoV1>().ToBsonDocument()); return true; }));
+            .Returns(call => Run(() => { EnsureNameIsFree(call.Arg<GroupDaoV1>().Name, null); _documents.Add(call.Arg<GroupDaoV1>().ToBsonDocument()); return true; }));
         collection.DeleteOneAsync(Arg.Any<FilterDefinition<GroupDaoV1>>(), Arg.Any<CancellationToken>())
             .Returns(call => Run<DeleteResult>(() =>
             {
@@ -99,6 +104,19 @@ internal sealed class InMemoryGroups
         }
     }
 
+    /// <summary>
+    /// Does what the unique index does in MongoDB. The driver offers no public way to create the error.
+    /// </summary>
+    private void EnsureNameIsFree(string name, BsonDocument? self)
+    {
+        if (_documents.Any(d => d != self && string.Equals(d["Name"].AsString, name, StringComparison.OrdinalIgnoreCase)))
+        {
+            var error = (WriteError)Activator.CreateInstance(typeof(WriteError), BindingFlags.Instance | BindingFlags.NonPublic, null,
+                [ServerErrorCategory.DuplicateKey, 11000, "duplicate key", new BsonDocument()], null)!;
+            throw new MongoWriteException(new ConnectionId(new ServerId(new ClusterId(), new DnsEndPoint("test.invalid", 27017))), error, null, null);
+        }
+    }
+
     private static RenderArgs<GroupDaoV1> Args() =>
         new(BsonSerializer.LookupSerializer<GroupDaoV1>(), BsonSerializer.SerializerRegistry);
 
@@ -140,13 +158,17 @@ internal sealed class InMemoryGroups
         return value;
     }
 
-    private static void Apply(BsonDocument document, BsonDocument update)
+    private void Apply(BsonDocument document, BsonDocument update)
     {
         foreach (var (operation, field) in update.SelectMany(o => o.Value.AsBsonDocument.Select(f => (o.Name, f))))
         {
             switch (operation)
             {
                 case "$set":
+                    if (field.Name == nameof(GroupDaoV1.Name))
+                    {
+                        EnsureNameIsFree(field.Value.AsString, document);
+                    }
                     document[field.Name] = field.Value;
                     break;
                 case "$addToSet":

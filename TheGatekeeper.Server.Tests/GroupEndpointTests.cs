@@ -205,7 +205,7 @@ public sealed class GroupEndpointTests
 
         var body = await client.GetStringAsync("/api/groups");
 
-        Assert.AreEqual($$"""[{"id":"{{id}}","name":"Family","members":[{"userId":"id-gone","username":null},{"userId":"id-alice","username":"alice"}]}]""", body);
+        Assert.AreEqual($$"""[{"id":"{{id}}","name":"Family","members":[{"userId":"id-gone","username":null,"accountDeleted":true},{"userId":"id-alice","username":"alice","accountDeleted":false}]}]""", body);
     }
 
     [TestMethod]
@@ -214,7 +214,16 @@ public sealed class GroupEndpointTests
     [DataRow("<img src=x onerror=alert(1)>", "<img src=x onerror=alert(1)>")]
     [DataRow("12345678901234567890123456789012345678901234567890", "12345678901234567890123456789012345678901234567890")]
     [DataRow("123456789012345678901234567890123456789012345678901", null)]
+    [DataRow("The \u00A0  Smiths", "The Smiths")]
+    [DataRow("\U0001F468\u200D\U0001F469\u200D\U0001F467", "\U0001F468\u200D\U0001F469\u200D\U0001F467")]
     [DataRow("two\nlines", null)]
+    [DataRow("two\u2028lines", null)]
+    [DataRow("tab\tbed", null)]
+    [DataRow("Fam\u202Eily", null)]
+    [DataRow("Fam\u2066ily", null)]
+    [DataRow("\u200B\u200D", null)]
+    [DataRow("\u3164", null)]
+    [DataRow("\u0301", null)]
     [DataRow("   ", null)]
     [DataRow(null, null)]
     public async Task GroupName_IsTrimmedLimitedAndStoredAsWritten(string? sent, string? stored)
@@ -223,16 +232,48 @@ public sealed class GroupEndpointTests
         var id = factory.Groups.Add("Old name");
         using var client = factory.CreateClient(TestTokens.Admin());
 
-        using var created = await SendAsync(client, "POST", "/api/groups", new { name = sent });
         using var renamed = await SendAsync(client, "PUT", $"/api/groups/{id}", new { name = sent });
+        var renamedTo = factory.Groups.Find(id)!.Name;
+        // Two groups cannot share a name.
+        using var moved = await SendAsync(client, "PUT", $"/api/groups/{id}", new { name = "Out of the way" });
+        using var created = await SendAsync(client, "POST", "/api/groups", new { name = sent });
 
         Assert.AreEqual(stored is null ? HttpStatusCode.BadRequest : HttpStatusCode.Created, created.StatusCode);
         Assert.AreEqual(stored is null ? HttpStatusCode.BadRequest : HttpStatusCode.NoContent, renamed.StatusCode);
-        Assert.AreEqual(stored ?? "Old name", factory.Groups.Find(id)!.Name);
+        Assert.AreEqual(stored ?? "Old name", renamedTo);
         if (stored is not null)
         {
             Assert.AreEqual(stored, (await created.Content.ReadFromJsonAsync<GroupDtoV1>())!.Name);
         }
+    }
+
+    [TestMethod]
+    public async Task DuplicateName_Returns409ForCreateAndRename()
+    {
+        using var factory = CreateFactory();
+        factory.Groups.Add("Family");
+        var friends = factory.Groups.Add("Friends");
+        using var client = factory.CreateClient(TestTokens.Admin());
+
+        using var create = await SendAsync(client, "POST", "/api/groups", new { name = " fAMILY " });
+        using var rename = await SendAsync(client, "PUT", $"/api/groups/{friends}", new { name = "family" });
+        using var ownName = await SendAsync(client, "PUT", $"/api/groups/{friends}", new { name = "FRIENDS" });
+
+        Assert.AreEqual(HttpStatusCode.Conflict, create.StatusCode);
+        Assert.AreEqual("""{"message":"There is already a group with this name."}""", await create.Content.ReadAsStringAsync());
+        Assert.AreEqual(HttpStatusCode.Conflict, rename.StatusCode);
+        Assert.AreEqual(HttpStatusCode.NoContent, ownName.StatusCode);
+        Assert.AreEqual(2, factory.Groups.Count);
+        Assert.AreEqual("FRIENDS", factory.Groups.Find(friends)!.Name);
+    }
+
+    [TestMethod]
+    public async Task Mine_WithTokenWithoutUserId_Returns401()
+    {
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient(TestTokens.Create("alice", [], withSubject: false));
+
+        Assert.AreEqual(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/groups/mine")).StatusCode);
     }
 
     [TestMethod]
@@ -340,10 +381,10 @@ public sealed class GroupEndpointTests
     }
 
     [TestMethod]
-    public async Task KeycloakError_Returns502AndAddsNobody()
+    public async Task KeycloakError_StillListsAndRemovesMembersButAddsNobody()
     {
         using var factory = CreateFactory();
-        var id = factory.Groups.Add("Family");
+        var id = factory.Groups.Add("Family", "id-alice", "id-gone");
         factory.Keycloak.GetUsersAsync(Arg.Any<CancellationToken>()).Returns<IReadOnlyList<KeycloakUser>>(_ => throw new HttpRequestException("secret-host"));
         factory.Keycloak.FindUserAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns<KeycloakUser?>(_ => throw new TaskCanceledException());
         using var client = factory.CreateClient(TestTokens.Admin());
@@ -351,10 +392,14 @@ public sealed class GroupEndpointTests
         using var list = await client.GetAsync("/api/groups");
         using var add = await SendAsync(client, "POST", $"/api/groups/{id}/members", new { username = "bob" });
 
-        Assert.AreEqual(HttpStatusCode.BadGateway, list.StatusCode);
-        Assert.IsFalse((await list.Content.ReadAsStringAsync()).Contains("secret-host"));
+        using var remove = await client.DeleteAsync($"/api/groups/{id}/members/id-gone");
+
+        Assert.AreEqual(HttpStatusCode.OK, list.StatusCode);
+        Assert.AreEqual($$"""[{"id":"{{id}}","name":"Family","members":[{"userId":"id-alice","username":null,"accountDeleted":false},{"userId":"id-gone","username":null,"accountDeleted":false}]}]""",
+            await list.Content.ReadAsStringAsync());
+        Assert.AreEqual(HttpStatusCode.NoContent, remove.StatusCode);
         Assert.AreEqual(HttpStatusCode.BadGateway, add.StatusCode);
-        Assert.AreEqual(0, factory.Groups.Find(id)!.MemberIds.Count);
+        CollectionAssert.AreEqual(new[] { "id-alice" }, factory.Groups.Find(id)!.MemberIds);
     }
 }
 
@@ -365,25 +410,26 @@ public sealed class GroupMembershipTests
         new(new ClaimsIdentity(subject is null ? [] : [new Claim("sub", subject)], verified ? "Bearer" : null));
 
     [TestMethod]
-    public async Task IsMember_DependsOnTheVerifiedCallerAndTheDatabase()
+    public async Task FindGroup_DependsOnTheVerifiedCallerAndTheDatabase()
     {
         var groups = new InMemoryGroups();
         var family = groups.Add("Family", "id-alice", "");
         var friends = groups.Add("Friends", "id-bob");
         var membership = new GroupMembership(groups.Client);
 
-        Assert.IsTrue(await membership.IsMemberAsync(Caller("id-alice"), family, default));
-        Assert.IsFalse(await membership.IsMemberAsync(Caller("id-alice"), friends, default), "other group");
-        Assert.IsFalse(await membership.IsMemberAsync(Caller("id-alice", verified: false), family, default), "unverified");
-        Assert.IsFalse(await membership.IsMemberAsync(Caller(null), family, default), "no user id");
-        Assert.IsFalse(await membership.IsMemberAsync(Caller(""), family, default), "empty user id");
+        Assert.AreEqual(family, (await membership.FindGroupAsync(Caller("id-alice"), family, default))?.Id);
+        Assert.AreEqual(family, (await membership.FindGroupAsync(Caller("id-alice"), family.ToUpperInvariant(), default))?.Id, "the id as stored");
+        Assert.IsNull(await membership.FindGroupAsync(Caller("id-alice"), friends, default), "other group");
+        Assert.IsNull(await membership.FindGroupAsync(Caller("id-alice", verified: false), family, default), "unverified");
+        Assert.IsNull(await membership.FindGroupAsync(Caller(null), family, default), "no user id");
+        Assert.IsNull(await membership.FindGroupAsync(Caller(""), family, default), "empty user id");
         foreach (var id in new[] { null, "", "not-an-id", "0123456789abcdef01234567" })
         {
-            Assert.IsFalse(await membership.IsMemberAsync(Caller("id-alice"), id, default), id);
+            Assert.IsNull(await membership.FindGroupAsync(Caller("id-alice"), id, default), id);
         }
 
         await new GroupRepository(groups.Client, TimeProvider.System).RemoveMemberAsync(family, "id-alice", default);
-        Assert.IsFalse(await membership.IsMemberAsync(Caller("id-alice"), family, default), "removed");
+        Assert.IsNull(await membership.FindGroupAsync(Caller("id-alice"), family, default), "removed");
     }
 
     [TestMethod]
@@ -402,7 +448,7 @@ public sealed class GroupMembershipTests
 public sealed class StartUpServiceTests
 {
     [TestMethod]
-    public async Task GroupIndex_IsCreatedAlthoughTheOtherStepsFail()
+    public async Task GroupIndexes_AreCreatedAlthoughTheOtherStepsFail()
     {
         var client = Substitute.For<IMongoClient>();
         var database = Substitute.For<IMongoDatabase>();
@@ -414,7 +460,23 @@ public sealed class StartUpServiceTests
 
         await new StartUpService(client, NullLogger<StartUpService>.Instance).StartAsync(default);
 
-        await groups.Indexes.Received(1).CreateOneAsync(Arg.Any<CreateIndexModel<GroupDaoV1>>(), Arg.Any<CreateOneIndexOptions>(), Arg.Any<CancellationToken>());
+        await groups.Indexes.Received(1).CreateOneAsync(Arg.Is<CreateIndexModel<GroupDaoV1>>(m => m.Options.Name == "memberIds"), Arg.Any<CreateOneIndexOptions>(), Arg.Any<CancellationToken>());
+        await groups.Indexes.Received(1).CreateOneAsync(
+            Arg.Is<CreateIndexModel<GroupDaoV1>>(m => m.Options.Name == "name_unique" && m.Options.Unique == true && m.Options.Collation.Strength == CollationStrength.Secondary),
+            Arg.Any<CreateOneIndexOptions>(), Arg.Any<CancellationToken>());
+    }
+
+    [TestMethod]
+    public async Task OneGroupIndexFails_TheOtherIsStillCreated()
+    {
+        var client = Substitute.For<IMongoClient>();
+        var groups = client.GetDatabase("gateKeeper").GetCollection<GroupDaoV1>("groups");
+        groups.Indexes.CreateOneAsync(Arg.Is<CreateIndexModel<GroupDaoV1>>(m => m.Options.Name == "memberIds"), Arg.Any<CreateOneIndexOptions>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<string>(new MongoException("down")));
+
+        await new StartUpService(client, NullLogger<StartUpService>.Instance).StartAsync(default);
+
+        await groups.Indexes.Received(1).CreateOneAsync(Arg.Is<CreateIndexModel<GroupDaoV1>>(m => m.Options.Name == "name_unique"), Arg.Any<CreateOneIndexOptions>(), Arg.Any<CancellationToken>());
     }
 
     [TestMethod]

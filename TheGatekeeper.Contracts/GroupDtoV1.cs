@@ -19,10 +19,11 @@ public class GroupMemberDtoV1
     public string UserId { get; set; } = "";
 
     /// <summary>
-    /// Null when the account no longer exists in Keycloak.
+    /// Null when the account was deleted, or when Keycloak does not answer and the name is unknown for now.
     /// </summary>
     [TsNull]
     public string? Username { get; set; }
+    public bool AccountDeleted { get; set; }
 }
 
 /// <summary>

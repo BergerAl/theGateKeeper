@@ -1,4 +1,5 @@
 using MongoDB.Driver;
+using System.Linq.Expressions;
 using TheGatekeeper.Contracts;
 using TheGateKeeper.Server.Groups;
 using TheGateKeeper.Server.Logging;
@@ -22,12 +23,19 @@ namespace TheGateKeeper.Server.InfrastructureService
         }
 
         /// <summary>
-        /// The parts run side by side: a failure in one does not stop the other, and an unreachable database delays the
+        /// The parts run side by side: a failure in one does not stop the others, and an unreachable database delays the
         /// start only once.
         /// </summary>
         public Task StartAsync(CancellationToken cancellationToken) => Task.WhenAll(
             PrepareGateKeeperAsync(cancellationToken),
-            CreateGroupIndexAsync(cancellationToken));
+            CreateGroupIndexAsync(g => g.MemberIds, new CreateIndexOptions { Name = "memberIds" }, cancellationToken),
+            CreateGroupIndexAsync(g => g.Name, new CreateIndexOptions
+            {
+                Name = "name_unique",
+                Unique = true,
+                // Ignores upper and lower case.
+                Collation = new Collation("en", strength: CollationStrength.Secondary),
+            }, cancellationToken));
 
         private async Task PrepareGateKeeperAsync(CancellationToken cancellationToken)
         {
@@ -83,20 +91,18 @@ namespace TheGateKeeper.Server.InfrastructureService
             }
         }
 
-        private async Task CreateGroupIndexAsync(CancellationToken cancellationToken)
+        private async Task CreateGroupIndexAsync(Expression<Func<GroupDaoV1, object>> field, CreateIndexOptions options, CancellationToken cancellationToken)
         {
             try
             {
-                var model = new CreateIndexModel<GroupDaoV1>(
-                    Builders<GroupDaoV1>.IndexKeys.Ascending(g => g.MemberIds),
-                    new CreateIndexOptions { Name = "memberIds" });
+                var model = new CreateIndexModel<GroupDaoV1>(Builders<GroupDaoV1>.IndexKeys.Ascending(field), options);
                 await _database.GetCollection<GroupDaoV1>(GroupDaoV1.CollectionName)
                     .Indexes.CreateOneAsync(model, cancellationToken: cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
-                // Groups work without the index, only slower.
-                _logger.IndexFailed(GroupDaoV1.CollectionName, ex);
+                // Groups still work, but slower without memberIds, and two can get the same name without name_unique.
+                _logger.IndexFailed(options.Name, GroupDaoV1.CollectionName, ex);
             }
         }
 

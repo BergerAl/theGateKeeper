@@ -121,14 +121,14 @@ namespace TheGateKeeper.Server.Logging
         private static readonly Action<ILogger, string, Exception?> s_uniqueIndexFailed =
             LoggerMessage.Define<string>(LogLevel.Error, new EventId(4, nameof(UniqueIndexFailed)),
                 "Could not create the unique index on {Collection}.Username. Remove duplicate usernames.");
-        private static readonly Action<ILogger, string, Exception?> s_indexFailed =
-            LoggerMessage.Define<string>(LogLevel.Error, new EventId(5, nameof(IndexFailed)), "Could not create the index on {Collection}");
+        private static readonly Action<ILogger, string, string, Exception?> s_indexFailed =
+            LoggerMessage.Define<string, string>(LogLevel.Error, new EventId(5, nameof(IndexFailed)), "Could not create the index {Index} on {Collection}");
 
         public static void StartupStarted(this ILogger logger) => s_startupStarted(logger, null);
         public static void StartupCompleted(this ILogger logger) => s_startupCompleted(logger, null);
         public static void StartupFailed(this ILogger logger, Exception ex) => s_startupFailed(logger, ex);
         public static void UniqueIndexFailed(this ILogger logger, string collection, Exception ex) => s_uniqueIndexFailed(logger, collection, ex);
-        public static void IndexFailed(this ILogger logger, string collection, Exception ex) => s_indexFailed(logger, collection, ex);
+        public static void IndexFailed(this ILogger logger, string index, string collection, Exception ex) => s_indexFailed(logger, index, collection, ex);
 
         // Background worker 1000-1099
         private static readonly Action<ILogger, Exception?> s_checkingPlayerList =
@@ -264,6 +264,10 @@ namespace TheGateKeeper.Server.Logging
         private static readonly Action<ILogger, string, string, Exception?> s_groupRequestFailed =
             LoggerMessage.Define<string, string>(LogLevel.Error, new EventId(1900, nameof(GroupRequestFailed)), "A group request of user {UserId} for group {GroupId} failed");
 
+        private static readonly Action<ILogger, Exception?> s_tokenWithoutUserId =
+            LoggerMessage.Define(LogLevel.Warning, new EventId(1901, nameof(TokenWithoutUserId)), "Refused a valid token without the claim sub. Check the client scope basic in Keycloak");
+
+        public static void TokenWithoutUserId(this ILogger logger) => s_tokenWithoutUserId(logger, null);
         public static void GroupRequestFailed(this ILogger logger, string userId, string groupId, Exception ex) => s_groupRequestFailed(logger, userId, groupId, ex);
     }
 }

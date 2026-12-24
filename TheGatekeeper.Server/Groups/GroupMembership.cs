@@ -13,8 +13,11 @@ namespace TheGateKeeper.Server.Groups
     {
         Task<IReadOnlyList<GroupDaoV1>> GetGroupsAsync(ClaimsPrincipal caller, CancellationToken cancellationToken);
 
-        /// <returns>False also for an unknown or malformed group id.</returns>
-        Task<bool> IsMemberAsync(ClaimsPrincipal caller, string? groupId, CancellationToken cancellationToken);
+        /// <returns>
+        /// The group when the caller is a member, otherwise null, also for an unknown or malformed id. Store the id of
+        /// the returned group, not the one from the request: the same id can be written in upper or lower case.
+        /// </returns>
+        Task<GroupDaoV1?> FindGroupAsync(ClaimsPrincipal caller, string? groupId, CancellationToken cancellationToken);
     }
 
     internal sealed class GroupMembership(IMongoClient mongoClient) : IGroupMembership
@@ -30,15 +33,15 @@ namespace TheGateKeeper.Server.Groups
                 : [];
         }
 
-        public async Task<bool> IsMemberAsync(ClaimsPrincipal caller, string? groupId, CancellationToken cancellationToken)
+        public async Task<GroupDaoV1?> FindGroupAsync(ClaimsPrincipal caller, string? groupId, CancellationToken cancellationToken)
         {
             if (!GroupRepository.IsGroupId(groupId) || MembershipFilter(caller) is not { } filter)
             {
-                return false;
+                return null;
             }
 
             var inGroup = Builders<GroupDaoV1>.Filter.And(Builders<GroupDaoV1>.Filter.Eq(g => g.Id, groupId), filter);
-            return await _collection.CountDocumentsAsync(inGroup, cancellationToken: cancellationToken).ConfigureAwait(false) > 0;
+            return await _collection.Find(inGroup).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
         }
 
         /// <returns>Null when the caller has no verified identity, and so no groups.</returns>
