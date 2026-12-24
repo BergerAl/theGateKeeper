@@ -52,6 +52,8 @@ services:
     environment:
       # Raise it only for a while, see README "Logs".
       Serilog__MinimumLevel__Default: ${BACKEND_LOG_LEVEL:-Information}
+      Serilog__MinimumLevel__Override__Microsoft.AspNetCore: ${BACKEND_LOG_LEVEL:-Warning}
+      Serilog__MinimumLevel__Override__System.Net.Http.HttpClient: ${BACKEND_LOG_LEVEL:-Warning}
     restart: unless-stopped
     logging: *logging
     networks:
