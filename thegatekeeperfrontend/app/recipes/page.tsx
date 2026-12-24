@@ -46,9 +46,9 @@ const Recipes = ({ userId, accessToken }: { userId: string, accessToken: string 
         userId,
         knownTags: list.knownTags,
         onHold,
+        onChanged: list.refresh,
         onSaved: recipe => {
             setSaved(recipe);
-            list.refresh();
             // A change goes back to the recipe it started from. A new recipe takes the place of its form.
             if (recipe.id === id) leaveView(`?id=${id}`);
             else replaceView(`?id=${recipe.id}`);

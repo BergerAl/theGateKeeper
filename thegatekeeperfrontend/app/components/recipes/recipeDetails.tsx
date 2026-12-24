@@ -19,14 +19,23 @@ export function describeRecipe({ servings, preparationMinutes, cookingMinutes }:
     ].filter(Boolean).join(' · ');
 }
 
+/** The site a link leads to. Undefined for an address the browser does not understand, which must not break the page. */
+function siteOf(link: string): string | undefined {
+    try {
+        const { protocol, hostname } = new URL(link);
+        return protocol === 'https:' ? hostname : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
 const Heading: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     <Typography variant="h6" component="h2" color="primary" sx={{ mt: 3, mb: 0.5 }}>{children}</Typography>;
 
 /** The content of a recipe, large enough to read from the kitchen counter. Every text is plain text. */
 export const RecipeDetails: React.FC<{ recipe: RecipeDtoV1 }> = ({ recipe }) => {
     const summary = describeRecipe(recipe);
-    // The backend stores only https addresses.
-    const link = recipe.sourceLink?.startsWith('https://') ? recipe.sourceLink : undefined;
+    const site = recipe.sourceLink ? siteOf(recipe.sourceLink) : undefined;
     const large = { fontSize: '1.15rem', lineHeight: 1.5 };
 
     return (
@@ -60,9 +69,11 @@ export const RecipeDetails: React.FC<{ recipe: RecipeDtoV1 }> = ({ recipe }) => 
                 <Heading>Notes</Heading>
                 <Typography sx={{ ...large, whiteSpace: 'pre-wrap' }}>{recipe.notes}</Typography>
             </>}
-            {link && <>
+            {recipe.sourceLink && <>
                 <Heading>Source</Heading>
-                <Link href={link} target="_blank" rel="noopener noreferrer" sx={{ display: 'inline-block', py: 0.5 }}>{new URL(link).hostname}</Link>
+                {site
+                    ? <Link href={recipe.sourceLink} target="_blank" rel="noopener noreferrer" sx={{ display: 'inline-block', py: 0.5 }}>{site}</Link>
+                    : <Typography>{recipe.sourceLink}</Typography>}
             </>}
             <Typography variant="body2" color="text.secondary" sx={{ mt: 3 }}>
                 Last changed {new Date(recipe.updatedAt).toLocaleDateString('en-GB', { dateStyle: 'medium' })}

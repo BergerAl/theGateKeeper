@@ -36,6 +36,13 @@ export class RecipeError extends Error {
 export const toRecipeError = (error: unknown) =>
     error instanceof RecipeError ? error : new RecipeError('The request failed. Please try again later.', undefined, 0);
 
+/**
+ * Letters with accents as one character. Some devices type them as two, and the backend cannot convert them (see
+ * RecipeInput.ToSearchForm), so that the search would not find them. A link stays as it was pasted.
+ */
+const toBody = (body: RecipeInputDtoV1 | RecipeFavouriteDtoV1) => JSON.stringify(body, (key, value: unknown) =>
+    typeof value === 'string' && key !== 'sourceLink' ? value.normalize('NFC') : value);
+
 async function callRecipes(token: string | undefined, method: string, path: string, options: { body?: RecipeInputDtoV1 | RecipeFavouriteDtoV1, signal?: AbortSignal } = {}): Promise<Response> {
     const unreachable = 'The server is not reachable. Please check your connection.';
     const response = await fetch(`${domainUrlPrefix()}/api/recipes${path}`, {
@@ -44,7 +51,7 @@ async function callRecipes(token: string | undefined, method: string, path: stri
             Authorization: `Bearer ${token}`,
             ...(options.body && { 'Content-Type': 'application/json' }),
         },
-        body: options.body && JSON.stringify(options.body),
+        body: options.body && toBody(options.body),
         signal: options.signal,
     }).catch(() => { throw new RecipeError(unreachable, token); });
     if (response.ok) return response;
@@ -68,7 +75,7 @@ export interface RecipeFilters {
 
 export async function searchRecipes(token: string | undefined, filters: RecipeFilters, before?: string, signal?: AbortSignal): Promise<RecipePageDtoV1> {
     const query = new URLSearchParams();
-    if (filters.search.trim()) query.set('search', filters.search.trim());
+    if (filters.search.trim()) query.set('search', filters.search.trim().normalize('NFC'));
     if (filters.scope === 'personal') query.set('personal', 'true');
     else if (filters.scope) query.set('groupId', filters.scope);
     if (filters.tag) query.set('tag', filters.tag);

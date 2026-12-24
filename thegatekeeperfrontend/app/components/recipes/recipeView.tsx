@@ -72,20 +72,32 @@ export const RecipeView: React.FC<RecipeViewProps> = ({ id, accessToken, known, 
     const [busy, setBusy] = useState(false);
     const [deleting, setDeleting] = useState(false);
 
+    const isMounted = useRef(false);
+    useEffect(() => {
+        isMounted.current = true;
+        return () => { isMounted.current = false; };
+    }, []);
+
+    const isGone = error?.status === 404 || actionError?.status === 404;
+    useEffect(() => {
+        if (isGone) onChanged();
+    }, [isGone, onChanged]);
+
     const run = async (action: () => Promise<unknown>, onDone: () => void) => {
         setBusy(true);
         setActionError(undefined);
         try {
             await action();
             onChanged();
-            onDone();
+            // The user may have opened something else in the meantime.
+            if (isMounted.current) onDone();
         } catch (err) {
             setActionError(toRecipeError(err));
         }
         setBusy(false);
     };
 
-    if (error?.status === 404) return <RecipeNotFound />;
+    if (isGone) return <RecipeNotFound />;
     if (!recipe) {
         return error
             ? <RecipeProblem error={error} onRetry={load} />

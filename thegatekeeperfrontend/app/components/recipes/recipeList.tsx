@@ -15,7 +15,7 @@ import SearchIcon from '@mui/icons-material/Search';
 import StarIcon from '@mui/icons-material/Star';
 import StarBorderIcon from '@mui/icons-material/StarBorder';
 import { useAppSelector } from '@/store/hooks';
-import { RecipeError, RecipeFilters, recipeLimits, searchRecipes, toRecipeError } from '@/store/recipeCalls';
+import { RecipeError, RecipeFilters, searchRecipes, toRecipeError } from '@/store/recipeCalls';
 import { RecipePageDtoV1, RecipeSummaryDtoV1 } from '@/types';
 import { openView } from '../../common/pageHistory';
 import { describeRecipe } from './recipeDetails';
@@ -162,7 +162,7 @@ export const RecipeList: React.FC<{ list: ReturnType<typeof useRecipeList>, isVi
                 value={filters.search}
                 onChange={event => change({ search: event.target.value })}
                 slotProps={{
-                    htmlInput: { 'aria-label': 'Search recipes', maxLength: recipeLimits.search, enterKeyHint: 'search' },
+                    htmlInput: { 'aria-label': 'Search recipes', enterKeyHint: 'search' },
                     input: { startAdornment: <InputAdornment position="start"><SearchIcon /></InputAdornment> },
                 }}
             />

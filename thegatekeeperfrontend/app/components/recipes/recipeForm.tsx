@@ -30,13 +30,16 @@ interface RecipeFormProps {
     accessToken: string | undefined;
     userId: string;
     knownTags: string[];
+    /** The list has to load again. Runs also when the form is no longer on the screen. */
+    onChanged: () => void;
+    /** Shows the stored recipe. */
     onSaved: (recipe: RecipeDtoV1) => void;
     onClose: () => void;
     /** See useLeaveGuard. */
     onHold: (hold: boolean) => void;
 }
 
-export const RecipeForm: React.FC<RecipeFormProps> = ({ recipeId, recipe, accessToken, userId, knownTags, onSaved, onClose, onHold }) => {
+export const RecipeForm: React.FC<RecipeFormProps> = ({ recipeId, recipe, accessToken, userId, knownTags, onChanged, onSaved, onClose, onHold }) => {
     const myGroups = useAppSelector(state => state.groupsSlice.myGroups) ?? noGroups;
     const [draft] = useState(() => loadDraft(recipeId, userId));
     const [initial, setInitial] = useState(() => toValues(recipe));
@@ -58,7 +61,13 @@ export const RecipeForm: React.FC<RecipeFormProps> = ({ recipeId, recipe, access
     const rootRef = useRef<HTMLDivElement>(null);
 
     const isDirty = !isSameInput(values, initial);
-    const { pending, stay, release } = useLeaveGuard(isDirty, onHold);
+    const { pending, stay, release } = useLeaveGuard(isDirty || busy, onHold);
+
+    const isMounted = useRef(false);
+    useEffect(() => {
+        isMounted.current = true;
+        return () => { isMounted.current = false; };
+    }, []);
 
     // Written with every change: the login leaves the page, and a phone can close it at any time.
     useEffect(() => {
@@ -85,14 +94,23 @@ export const RecipeForm: React.FC<RecipeFormProps> = ({ recipeId, recipe, access
             const saved = recipeId && !asNew
                 ? await changeRecipe(accessToken, recipeId, toInput(input, version))
                 : await createRecipe(accessToken, toInput(input, null));
-            release();
             removeDraft(recipeId);
+            onChanged();
+            if (!isMounted.current) return;
+            release();
             onSaved(saved);
         } catch (err) {
             const failure = toRecipeError(err);
             if (failure.current) setConflict(failure.current);
-            else if (failure.status === 404) setIsGone(true);
-            else setError(failure);
+            else if (failure.status === 404) {
+                setIsGone(true);
+                onChanged();
+            }
+            else {
+                setError(failure);
+                // Not a member of the chosen group any more, or not allowed to move the recipe there.
+                if (failure.status === 403) setValues(old => ({ ...old, groupId: asNew || !recipeId ? '' : base.groupId }));
+            }
             setBusy(false);
         }
     };
@@ -134,7 +152,7 @@ export const RecipeForm: React.FC<RecipeFormProps> = ({ recipeId, recipe, access
             error={!!problems?.[field]}
             helperText={problems?.[field]}
             onChange={event => change({ [field]: event.target.value })}
-            slotProps={{ htmlInput: { inputMode: 'numeric', maxLength: 5, autoComplete: 'off' }, inputLabel: { shrink: true } }}
+            slotProps={{ htmlInput: { inputMode: 'numeric', autoComplete: 'off' }, inputLabel: { shrink: true } }}
         />
     );
     const sectionTitle = (title: string) => <Typography variant="h6" component="h2" color="primary" sx={{ mt: 3 }}>{title}</Typography>;
@@ -154,7 +172,6 @@ export const RecipeForm: React.FC<RecipeFormProps> = ({ recipeId, recipe, access
                         error={!!problems?.title}
                         helperText={problems?.title}
                         onChange={event => change({ title: event.target.value })}
-                        slotProps={{ htmlInput: { maxLength: recipeLimits.title } }}
                     />
                     <TextField
                         select
@@ -187,23 +204,22 @@ export const RecipeForm: React.FC<RecipeFormProps> = ({ recipeId, recipe, access
                     createRow={newIngredient}
                     isEmpty={row => !(row.amount + row.unit + row.name).trim()}
                     renderFields={(row, index, changeRow) => {
-                        const nameless = !!problems?.ingredientKeys?.includes(row.key);
-                        const field = (name: 'name' | 'amount' | 'unit', label: string, maxLength: number) => (
+                        const field = (name: 'name' | 'amount' | 'unit', label: string) => (
                             <TextField
                                 size="small"
                                 label={label}
                                 value={row[name]}
-                                error={name === 'name' && nameless}
-                                helperText={name === 'name' && nameless ? 'Please enter a name' : undefined}
+                                error={!!problems?.[`${name}-${row.key}`]}
+                                helperText={problems?.[`${name}-${row.key}`]}
                                 onChange={event => changeRow({ [name]: event.target.value })}
-                                slotProps={{ htmlInput: { maxLength, autoComplete: 'off', 'aria-label': `${label} of ingredient ${index + 1}` } }}
+                                slotProps={{ htmlInput: { autoComplete: 'off', 'aria-label': `${label} of ingredient ${index + 1}` } }}
                                 sx={name === 'name' ? { flex: { xs: '1 0 100%', sm: '1 1 0' } } : { flex: { xs: '1 1 0', sm: '0 0 6rem' }, minWidth: 0 }}
                             />
                         );
                         return <>
-                            {field('name', 'Ingredient', recipeLimits.ingredient)}
-                            {field('amount', 'Amount', recipeLimits.amount)}
-                            {field('unit', 'Unit', recipeLimits.unit)}
+                            {field('name', 'Ingredient')}
+                            {field('amount', 'Amount')}
+                            {field('unit', 'Unit')}
                         </>;
                     }}
                 />
@@ -223,8 +239,9 @@ export const RecipeForm: React.FC<RecipeFormProps> = ({ recipeId, recipe, access
                             size="small"
                             label={`Step ${index + 1}`}
                             value={row.text}
+                            error={!!problems?.[`step-${row.key}`]}
+                            helperText={problems?.[`step-${row.key}`]}
                             onChange={event => changeRow({ text: event.target.value })}
-                            slotProps={{ htmlInput: { maxLength: recipeLimits.step } }}
                             sx={{ flex: '1 0 100%' }}
                         />
                     )}
@@ -237,8 +254,9 @@ export const RecipeForm: React.FC<RecipeFormProps> = ({ recipeId, recipe, access
                         minRows={2}
                         label="Notes"
                         value={values.notes}
+                        error={!!problems?.notes}
+                        helperText={problems?.notes}
                         onChange={event => change({ notes: event.target.value })}
-                        slotProps={{ htmlInput: { maxLength: recipeLimits.notes } }}
                     />
                     <Autocomplete
                         multiple
@@ -248,9 +266,9 @@ export const RecipeForm: React.FC<RecipeFormProps> = ({ recipeId, recipe, access
                         options={knownTags}
                         value={values.tags}
                         onChange={(_, tags) => change({
-                            tags: [...new Set(tags.flatMap(tag => tag.split(',')).map(tag => tag.trim().toLowerCase().slice(0, recipeLimits.tag)).filter(Boolean))].slice(0, recipeLimits.tags),
+                            tags: [...new Set(tags.flatMap(tag => tag.split(',')).map(tag => tag.trim().normalize('NFC').toLowerCase()).filter(Boolean))],
                         })}
-                        renderInput={params => <TextField {...params} label="Tags" helperText="Press Enter after each tag" />}
+                        renderInput={params => <TextField {...params} label="Tags" error={!!problems?.tags} helperText={problems?.tags ?? 'Press Enter after each tag'} />}
                     />
                     <TextField
                         label="Source link"
@@ -259,13 +277,15 @@ export const RecipeForm: React.FC<RecipeFormProps> = ({ recipeId, recipe, access
                         error={!!problems?.sourceLink}
                         helperText={problems?.sourceLink}
                         onChange={event => change({ sourceLink: event.target.value })}
-                        slotProps={{ htmlInput: { inputMode: 'url', maxLength: recipeLimits.link, autoCapitalize: 'none' } }}
+                        slotProps={{ htmlInput: { inputMode: 'url', autoCapitalize: 'none' } }}
                     />
                 </Box>
             </Box>
 
             <Box sx={{ position: 'sticky', bottom: 0, zIndex: 2, mt: 3, mx: -2, px: 2, py: 1, bgcolor: 'background.paper', borderTop: 1, borderColor: 'divider' }}>
-                {error && <RecipeProblem error={error} beforeLogin={release}>{error.status !== 400 && ' Your input is still here.'}</RecipeProblem>}
+                {error && <RecipeProblem error={error} beforeLogin={release}>{error.status === 403
+                    ? ` "Personal or group" is set back to ${values.groupId ? 'its group' : 'Personal'}. Please check it and save again.`
+                    : error.status !== 400 && ' Your input is still here.'}</RecipeProblem>}
                 {conflict && !isGone && (
                     <Alert severity="warning" sx={{ mb: 1 }}>
                         There is a newer version of this recipe, so yours was not saved. Your input is still here.
@@ -291,12 +311,13 @@ export const RecipeForm: React.FC<RecipeFormProps> = ({ recipeId, recipe, access
 
             <Dialog open={!!pending || showDiscard} onClose={() => { stay(); setShowDiscard(false); }} fullWidth maxWidth="xs">
                 <DialogTitle>Discard your input?</DialogTitle>
-                <DialogContent><DialogContentText>What you changed here is not saved yet.</DialogContentText></DialogContent>
+                <DialogContent><DialogContentText>{busy ? 'Your recipe is being saved right now. Please wait a moment.' : 'What you changed here is not saved yet.'}</DialogContentText></DialogContent>
                 <DialogActions>
                     <Button autoFocus onClick={() => { stay(); setShowDiscard(false); }}>Keep editing</Button>
                     <Button
                         color="error"
                         variant="contained"
+                        disabled={busy}
                         onClick={() => {
                             if (!pending) return discard();
                             removeDraft(recipeId);
@@ -312,7 +333,7 @@ export const RecipeForm: React.FC<RecipeFormProps> = ({ recipeId, recipe, access
                 <Dialog open={showNewer} onClose={() => setShowNewer(false)} fullWidth maxWidth="sm" scroll="paper" aria-label="Newer version">
                     <DialogContent><RecipeDetails recipe={conflict} /></DialogContent>
                     <DialogActions>
-                        <Button color="error" onClick={discard}>Discard mine</Button>
+                        <Button color="error" disabled={busy} onClick={discard}>Discard mine</Button>
                         <Button autoFocus variant="contained" onClick={() => setShowNewer(false)}>Back to my input</Button>
                     </DialogActions>
                 </Dialog>

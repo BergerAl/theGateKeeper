@@ -56,10 +56,13 @@ const GroupCard: React.FC<GroupCardProps> = ({ group, usernames, busy, onRename,
         <Paper variant="outlined" component="section" aria-label={group.name} tabIndex={-1} sx={{ p: 1.5, mt: 1.5 }}>
             <Box sx={{ display: 'flex', alignItems: 'center' }}>
                 <Typography component="h3" sx={{ flex: 1, minWidth: 0, fontWeight: 'bold', ...breakLongWords }}>{group.name}</Typography>
-                <IconButton aria-label={`Rename group ${group.name}`} disabled={busy} onClick={onRename}><EditIcon fontSize="small" /></IconButton>
+                <IconButton aria-label={`Rename group ${group.name}`} disabled={busy || group.isBeingDeleted} onClick={onRename}><EditIcon fontSize="small" /></IconButton>
                 <IconButton aria-label={`Delete group ${group.name}`} disabled={busy} onClick={onDelete} edge="end"><DeleteIcon fontSize="small" /></IconButton>
             </Box>
-            {group.members.length === 0 && <Typography variant="body2" color="text.secondary">No members yet</Typography>}
+            {group.isBeingDeleted && (
+                <Alert severity="warning" sx={{ my: 1 }}>The deletion was interrupted. Until it is finished, some entries of this group are not visible to anyone. Please delete the group again.</Alert>
+            )}
+            {!group.isBeingDeleted && group.members.length === 0 && <Typography variant="body2" color="text.secondary">No members yet</Typography>}
             <List dense disablePadding>
                 {group.members.map(member => {
                     const name = member.username ?? (member.accountDeleted ? 'Deleted account' : 'Name unknown right now');
@@ -79,7 +82,7 @@ const GroupCard: React.FC<GroupCardProps> = ({ group, usernames, busy, onRename,
                 })}
             </List>
             <Box sx={{ display: 'flex', gap: 1, mt: 1 }}>
-                <FormControl size="small" sx={{ flex: 1, minWidth: 0 }} disabled={busy || candidates.length === 0}>
+                <FormControl size="small" sx={{ flex: 1, minWidth: 0 }} disabled={busy || group.isBeingDeleted || candidates.length === 0}>
                     <InputLabel id={labelId}>{label}</InputLabel>
                     <Select
                         labelId={labelId}

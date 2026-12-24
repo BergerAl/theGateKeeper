@@ -66,22 +66,46 @@ export function isSameInput(a: RecipeValues, b: RecipeValues): boolean {
     return comparable(a) === comparable(b);
 }
 
-export type RecipeProblems = Partial<Record<'title' | 'servings' | 'preparationMinutes' | 'cookingMinutes' | 'sourceLink', string>> & { ingredientKeys?: number[] };
+/** Messages by field: the name of a value, `step-<key>`, or `name-<key>`, `amount-<key>` and `unit-<key>` of an ingredient. */
+export type RecipeProblems = Record<string, string | undefined>;
 
-/** What the user can correct before anything is sent. */
+function isLink(text: string): boolean {
+    try {
+        return /^https:\/\/[^/]/i.test(text) && !!new URL(text);
+    } catch {
+        return false;
+    }
+}
+
+/** What the user can correct before anything is sent. The fields accept longer text, so that nothing pasted gets lost. */
 export function findProblems(values: RecipeValues): RecipeProblems | undefined {
     const problems: RecipeProblems = {};
+    const checkLength = (field: string, text: string, max: number) => {
+        const { length } = text.trim().normalize('NFC');
+        if (length > max) problems[field] = `${length} of at most ${max} characters`;
+    };
     const checkNumber = (field: 'servings' | 'preparationMinutes' | 'cookingMinutes', min: number, max: number) => {
         const text = values[field].trim();
         if (text && !(/^\d+$/.test(text) && Number(text) >= min && Number(text) <= max)) problems[field] = `${min} to ${max}`;
     };
     if (!values.title.trim()) problems.title = 'Please enter a title';
+    checkLength('title', values.title, recipeLimits.title);
     checkNumber('servings', 1, recipeLimits.servings);
     checkNumber('preparationMinutes', 0, recipeLimits.minutes);
     checkNumber('cookingMinutes', 0, recipeLimits.minutes);
-    if (values.sourceLink.trim() && !/^https:\/\/[^/]/i.test(values.sourceLink.trim())) problems.sourceLink = 'The link must start with https://';
-    const nameless = values.ingredients.filter(row => (row.amount.trim() || row.unit.trim()) && !row.name.trim()).map(row => row.key);
-    if (nameless.length > 0) problems.ingredientKeys = nameless;
+    for (const { key, amount, unit, name } of values.ingredients) {
+        if ((amount.trim() || unit.trim()) && !name.trim()) problems[`name-${key}`] = 'Please enter a name';
+        checkLength(`name-${key}`, name, recipeLimits.ingredient);
+        checkLength(`amount-${key}`, amount, recipeLimits.amount);
+        checkLength(`unit-${key}`, unit, recipeLimits.unit);
+    }
+    for (const { key, text } of values.steps) checkLength(`step-${key}`, text, recipeLimits.step);
+    checkLength('notes', values.notes, recipeLimits.notes);
+    const longTag = values.tags.find(tag => tag.normalize('NFC').length > recipeLimits.tag);
+    if (longTag) problems.tags = `A tag can have at most ${recipeLimits.tag} characters: ${longTag}`;
+    if (values.tags.length > recipeLimits.tags) problems.tags = `${values.tags.length} of at most ${recipeLimits.tags} tags`;
+    if (values.sourceLink.trim() && !isLink(values.sourceLink.trim())) problems.sourceLink = 'Please enter a complete address that starts with https://';
+    checkLength('sourceLink', values.sourceLink, recipeLimits.link);
     return Object.keys(problems).length > 0 ? problems : undefined;
 }
 
