@@ -108,6 +108,8 @@ export const RecipeForm: React.FC<RecipeFormProps> = ({ recipeId, recipe, access
             }
             else {
                 setError(failure);
+                // Without an answer it may be stored all the same.
+                if (failure.status === undefined) onChanged();
                 // Not a member of the chosen group any more, or not allowed to move the recipe there.
                 if (failure.status === 403) setValues(old => ({ ...old, groupId: asNew || !recipeId ? '' : base.groupId }));
             }

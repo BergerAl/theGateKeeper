@@ -43,23 +43,54 @@ export const toRecipeError = (error: unknown) =>
 const toBody = (body: RecipeInputDtoV1 | RecipeFavouriteDtoV1) => JSON.stringify(body, (key, value: unknown) =>
     typeof value === 'string' && key !== 'sourceLink' ? value.normalize('NFC') : value);
 
-async function callRecipes(token: string | undefined, method: string, path: string, options: { body?: RecipeInputDtoV1 | RecipeFavouriteDtoV1, signal?: AbortSignal } = {}): Promise<Response> {
+const TIME_LIMIT_MS = 30_000;
+
+/** A phone that loses its connection can leave a call open for minutes. It ends after the time limit, answer included. */
+async function callRecipes<T = void>(token: string | undefined, method: string, path: string, options: { body?: RecipeInputDtoV1 | RecipeFavouriteDtoV1, signal?: AbortSignal } = {}): Promise<T> {
     const unreachable = 'The server is not reachable. Please check your connection.';
-    const response = await fetch(`${domainUrlPrefix()}/api/recipes${path}`, {
-        method,
-        headers: {
-            Authorization: `Bearer ${token}`,
-            ...(options.body && { 'Content-Type': 'application/json' }),
-        },
-        body: options.body && toBody(options.body),
-        signal: options.signal,
-    }).catch(() => { throw new RecipeError(unreachable, token); });
-    if (response.ok) return response;
+    const call = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+        timedOut = true;
+        call.abort();
+    }, TIME_LIMIT_MS);
+    const abort = () => call.abort();
+    options.signal?.addEventListener('abort', abort);
+
+    let response: Response | undefined;
+    let text: string;
+    try {
+        response = await fetch(`${domainUrlPrefix()}/api/recipes${path}`, {
+            method,
+            headers: {
+                Authorization: `Bearer ${token}`,
+                ...(options.body && { 'Content-Type': 'application/json' }),
+            },
+            body: options.body && toBody(options.body),
+            signal: call.signal,
+        });
+        text = await response.text();
+    } catch {
+        throw new RecipeError(method !== 'GET' && (timedOut || response?.ok)
+            ? `The server did not answer. The recipe may already have been ${method === 'DELETE' ? 'deleted' : 'saved'}, so please check the list before you try again.`
+            : unreachable, token);
+    } finally {
+        clearTimeout(timer);
+        options.signal?.removeEventListener('abort', abort);
+    }
+
+    let answer: unknown;
+    try {
+        answer = JSON.parse(text);
+    } catch {
+        // No content, or an error page of nginx.
+    }
+    if (response.ok) return answer as T;
 
     // The answers of nginx while the backend is away.
     if ([502, 503, 504].includes(response.status)) throw new RecipeError(unreachable, token, response.status);
     if (response.status === 401) throw new RecipeError('Your login has expired. Please log in again.', token, 401);
-    const problem = await response.json().catch(() => undefined) as (Partial<RecipeConflictDtoV1> & { detail?: string }) | undefined;
+    const problem = answer as (Partial<RecipeConflictDtoV1> & { detail?: string }) | undefined;
     throw new RecipeError(problem?.message ?? problem?.detail ?? 'The request failed. Please try again later.', token, response.status, problem?.current);
 }
 
@@ -81,11 +112,13 @@ export async function searchRecipes(token: string | undefined, filters: RecipeFi
     if (filters.tag) query.set('tag', filters.tag);
     if (filters.favourite) query.set('favourite', 'true');
     if (before) query.set('before', before);
-    return (await callRecipes(token, 'GET', query.size ? `?${query}` : '', { signal })).json();
+    // Not query.size, which Safari 16 does not have.
+    const text = query.toString();
+    return callRecipes(token, 'GET', text && `?${text}`, { signal });
 }
 
-export const loadRecipe = async (token: string | undefined, id: string): Promise<RecipeDtoV1> => (await callRecipes(token, 'GET', recipePath(id))).json();
-export const createRecipe = async (token: string | undefined, body: RecipeInputDtoV1): Promise<RecipeDtoV1> => (await callRecipes(token, 'POST', '', { body })).json();
-export const changeRecipe = async (token: string | undefined, id: string, body: RecipeInputDtoV1): Promise<RecipeDtoV1> => (await callRecipes(token, 'PUT', recipePath(id), { body })).json();
+export const loadRecipe = (token: string | undefined, id: string) => callRecipes<RecipeDtoV1>(token, 'GET', recipePath(id));
+export const createRecipe = (token: string | undefined, body: RecipeInputDtoV1) => callRecipes<RecipeDtoV1>(token, 'POST', '', { body });
+export const changeRecipe = (token: string | undefined, id: string, body: RecipeInputDtoV1) => callRecipes<RecipeDtoV1>(token, 'PUT', recipePath(id), { body });
 export const setRecipeFavourite = (token: string | undefined, id: string, favourite: boolean) => callRecipes(token, 'PUT', `${recipePath(id)}/favourite`, { body: { favourite } });
 export const deleteRecipe = (token: string | undefined, id: string) => callRecipes(token, 'DELETE', recipePath(id));

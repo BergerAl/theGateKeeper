@@ -92,7 +92,10 @@ export const RecipeView: React.FC<RecipeViewProps> = ({ id, accessToken, known, 
             // The user may have opened something else in the meantime.
             if (isMounted.current) onDone();
         } catch (err) {
-            setActionError(toRecipeError(err));
+            const failure = toRecipeError(err);
+            // Without an answer the change may be stored all the same.
+            if (failure.status === undefined) onChanged();
+            setActionError(failure);
         }
         setBusy(false);
     };
