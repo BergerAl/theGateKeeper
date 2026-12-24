@@ -54,7 +54,7 @@ namespace TheGateKeeper.Server.Endpoints
             }
             catch (Exception ex)
             {
-                loggerFactory.CreateLogger(typeof(RiotApiEndpoints).FullName!).PlayerVoteFailed(userName, ex);
+                loggerFactory.CreateLogger(typeof(RiotApiEndpoints).FullName!).PlayerVoteFailed(ex);
                 return Results.Problem("Voting failed.");
             }
         }

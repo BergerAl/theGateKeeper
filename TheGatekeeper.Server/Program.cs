@@ -15,6 +15,7 @@ using TheGateKeeper.Server.Endpoints;
 using TheGateKeeper.Server.Groups;
 using TheGateKeeper.Server.InfrastructureService;
 using TheGateKeeper.Server.Keycloak;
+using TheGateKeeper.Server.Logging;
 using TheGateKeeper.Server.RiotsApiService;
 using TheGateKeeper.Server.UserVotes;
 using TheGateKeeper.Server.VotingService;
@@ -35,9 +36,7 @@ builder.Configuration.AddJsonFile($"appsettings.{builder.Environment.Environment
 // Makes the secrets bindable through IOptions (for example KeycloakAdmin:ClientSecret, Vapid:PrivateKey).
 builder.Configuration.AddSecretFiles();
 
-var logger = new LoggerConfiguration()
-    .ReadFrom.Configuration(builder.Configuration)
-    .CreateLogger();
+var logger = LogSetup.CreateLogger(builder.Configuration, sinks => sinks.Console());
 
 // Add services to the container.
 builder.Services.AddSerilog(logger);
@@ -96,9 +95,7 @@ if (builder.Environment.IsDevelopment())
 }
 builder.Services.AddSingleton<IMongoClient>(sp =>
 {
-    var mongo = sp.GetRequiredService<IOptions<MongoDbConfig>>().Value;
-    var connectionUri = $"mongodb+srv://{mongo.User}:{mongo.Password}@{mongo.ConnectionString}";
-    var settings = MongoClientSettings.FromConnectionString(connectionUri);
+    var settings = sp.GetRequiredService<IOptions<MongoDbConfig>>().Value.CreateClientSettings();
     // Set the ServerApi field of the settings object to set the version of the Stable API on the client
     settings.ServerApi = new ServerApi(ServerApiVersion.V1);
     // Create a new client and connect to the server
