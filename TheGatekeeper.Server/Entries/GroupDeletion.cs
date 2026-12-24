@@ -4,52 +4,29 @@ using TheGateKeeper.Server.Logging;
 namespace TheGateKeeper.Server.Entries
 {
     /// <summary>
-    /// A collection whose entries can belong to a group.
-    /// </summary>
-    internal interface IGroupEntries
-    {
-        /// <summary>
-        /// Makes the entries of a group personal entries of their creators and gives them a new version, so that a
-        /// change based on the group entry is refused.
-        /// </summary>
-        Task ReleaseAsync(string groupId, CancellationToken cancellationToken);
-
-        Task<IReadOnlyCollection<string>> GetUsedGroupIdsAsync(CancellationToken cancellationToken);
-    }
-
-    /// <summary>
     /// Deletes groups without losing their entries. An entry that still names a deleted group would be invisible to
-    /// everyone, so the three methods work together: the deletion releases the entries, a save that overlaps with it
-    /// checks its group again afterwards, and the start of the app repairs what a crash left behind.
+    /// everyone, so the three methods work together: the deletion marks the group and then releases its entries, a save
+    /// that overlaps with it sees the mark or the missing group when it checks again afterwards, and the start of the app
+    /// finishes what an error or a crash left behind.
     /// </summary>
     internal sealed class GroupDeletion(IGroupRepository groups, IEnumerable<IGroupEntries> collections, ILogger<GroupDeletion> logger)
     {
         /// <returns>False when the group does not exist.</returns>
         public async Task<bool> DeleteAsync(string groupId)
         {
-            // Not cancelled when the admin closes the page. Up to the deletion a failure leaves the group, without
-            // members, in the list, and the admin can delete it again.
+            // Not cancelled when the admin closes the page. After a failure the group stays in the list, marked and
+            // without members, until the admin deletes it again or the app starts again.
             if (!await groups.StartDeletionAsync(groupId, CancellationToken.None).ConfigureAwait(false))
             {
                 return false;
             }
             await ReleaseAsync(groupId).ConfigureAwait(false);
             await groups.DeleteAsync(groupId, CancellationToken.None).ConfigureAwait(false);
-
-            try
-            {
-                // For a save that had passed its membership check before the members were removed.
-                await ReleaseAsync(groupId).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                logger.ReleasingEntriesFailed(groupId, ex);
-            }
             return true;
         }
 
         /// <summary>
-        /// Call it after an entry was saved in a group.
+        /// Runs after an entry was saved in a group (see <see cref="EntryAccess"/>).
         /// </summary>
         /// <returns>True when the group is gone and its entries are personal now.</returns>
         public async Task<bool> ReleaseIfGroupIsGoneAsync(string groupId)
@@ -62,8 +39,20 @@ namespace TheGateKeeper.Server.Entries
             return true;
         }
 
-        public async Task ReleaseEntriesOfDeletedGroupsAsync(CancellationToken cancellationToken)
+        /// <summary>
+        /// Finishes deletions that broke off and releases entries that name a group that no longer exists.
+        /// </summary>
+        public async Task FinishDeletionsAsync(CancellationToken cancellationToken)
         {
+            foreach (var group in await groups.GetAllAsync(cancellationToken).ConfigureAwait(false))
+            {
+                if (group.IsBeingDeleted)
+                {
+                    await DeleteAsync(group.Id).ConfigureAwait(false);
+                    logger.GroupDeletionFinished(group.Id);
+                }
+            }
+
             var used = new HashSet<string>(StringComparer.Ordinal);
             foreach (var collection in collections)
             {

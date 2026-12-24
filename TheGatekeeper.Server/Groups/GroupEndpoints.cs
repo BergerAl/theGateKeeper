@@ -95,6 +95,7 @@ namespace TheGateKeeper.Server.Groups
                 {
                     Id = g.Id,
                     Name = g.Name,
+                    IsBeingDeleted = g.IsBeingDeleted,
                     Members = g.MemberIds
                         .Select(id => new GroupMemberDtoV1
                         {

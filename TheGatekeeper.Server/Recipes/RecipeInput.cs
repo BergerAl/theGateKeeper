@@ -91,12 +91,13 @@ namespace TheGateKeeper.Server.Recipes
                 recipe.SourceLink = link;
             }
 
-            recipe.SearchText = ToSearchForm(string.Join('\n', [recipe.Title, .. recipe.Tags, .. recipe.Ingredients.Select(i => i.Name)]));
+            recipe.SearchText = ToSearchForm(string.Join(' ', [recipe.Title, .. recipe.Tags, .. recipe.Ingredients.Select(i => i.Name)]));
             return null;
         }
 
         /// <summary>
-        /// Returns the address as it was understood here, so that the browser cannot understand it differently.
+        /// Returns the address as it was understood here, so that the browser cannot understand it differently. Browsers
+        /// read a name with a number at the end as an IP address, and refuse one such as 192.168.1.300.
         /// </summary>
         public static bool TryReadLink(string input, out string link)
         {
@@ -108,6 +109,7 @@ namespace TheGateKeeper.Server.Recipes
                 || !Uri.TryCreate(text, UriKind.Absolute, out var uri)
                 || uri.Scheme != Uri.UriSchemeHttps
                 || uri.Host.Length == 0
+                || (uri.HostNameType == UriHostNameType.Dns && uri.Host.TrimEnd('.').Split('.')[^1] is [>= '0' and <= '9', ..])
                 || text["https://".Length..].Split('/', '?', '#')[0].Contains('@'))
             {
                 return false;
@@ -120,12 +122,15 @@ namespace TheGateKeeper.Server.Recipes
         /// <summary>
         /// Tags are lower case, so that "Vegan" and "vegan" are the same one.
         /// </summary>
-        public static string ToTag(string? text) => ToSearchForm(OneLine(text));
+        public static string ToTag(string? text) => ToSearchForm(text);
 
         /// <summary>
-        /// Lower case, and one form for letters with accents, which devices send as one character or as two.
+        /// Lower case on one line, without marks that only allow a line break. The frontend sends letters with accents as
+        /// one character (NFC). This cannot be done here: the Docker image has no ICU, where Normalize does nothing.
+        /// Text from another client in another form is stored safely, but only found when searched in the same form.
         /// </summary>
-        public static string ToSearchForm(string text) => text.Normalize(NormalizationForm.FormC).ToLowerInvariant();
+        public static string ToSearchForm(string? text) =>
+            OneLine(string.Concat((text ?? "").Where(c => c is not ('\u00AD' or '\u200B' or '\u2060' or '\uFEFF')))).ToLowerInvariant();
 
         private static string OneLine(string? text) => Spaces().Replace(Clean(text), " ").Trim();
 

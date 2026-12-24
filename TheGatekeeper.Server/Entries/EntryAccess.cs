@@ -68,12 +68,29 @@ namespace TheGateKeeper.Server.Entries
         }
 
         /// <summary>
-        /// Changes an entry only when it still has the version the change is based on. The group is the one the entry is
-        /// in afterwards; the caller must be a member of it.
+        /// Stores a new entry of the caller.
+        /// </summary>
+        /// <returns>The entry as stored. It is personal when the group was deleted during the save.</returns>
+        public static async Task<T> InsertAsync<T>(
+            this IMongoCollection<T> entries, EntryCaller caller, T entry, EntryTarget target, GroupDeletion groupDeletion, DateTime now, CancellationToken cancellationToken)
+            where T : EntryDaoV1
+        {
+            entry.Id = ObjectId.GenerateNewId().ToString();
+            entry.CreatorId = caller.UserId;
+            entry.GroupId = target.GroupId;
+            entry.CreatedAt = entry.UpdatedAt = now;
+            await entries.InsertOneAsync(entry, cancellationToken: cancellationToken).ConfigureAwait(false);
+            return await IsReleasedAsync(target, groupDeletion).ConfigureAwait(false)
+                ? await entries.FindVisibleAsync(caller, entry.Id, CancellationToken.None).ConfigureAwait(false) ?? entry
+                : entry;
+        }
+
+        /// <summary>
+        /// Changes an entry only when it still has the version the change is based on, and moves it to the target.
         /// </summary>
         /// <returns>The entry as stored after the change, or the current one when the change is outdated.</returns>
         public static async Task<(EntryChange Change, T? Entry)> ChangeAsync<T>(
-            this IMongoCollection<T> entries, EntryCaller caller, string id, long version, string? groupId, UpdateDefinition<T> update, CancellationToken cancellationToken)
+            this IMongoCollection<T> entries, EntryCaller caller, string id, long version, EntryTarget target, UpdateDefinition<T> update, GroupDeletion groupDeletion, DateTime now, CancellationToken cancellationToken)
             where T : EntryDaoV1
         {
             if (!IsId(id))
@@ -83,13 +100,17 @@ namespace TheGateKeeper.Server.Entries
 
             var filter = Builders<T>.Filter;
             var changed = await entries.FindOneAndUpdateAsync(
-                filter.And(filter.Eq(e => e.Id, id), filter.Eq(e => e.Version, version), MaySee<T>(caller), MayMoveTo<T>(caller, groupId)),
-                Builders<T>.Update.Combine(update, Builders<T>.Update.Set(e => e.GroupId, groupId), Builders<T>.Update.Inc(e => e.Version, 1)),
+                filter.And(filter.Eq(e => e.Id, id), filter.Eq(e => e.Version, version), MaySee<T>(caller), MayMoveTo<T>(caller, target.GroupId)),
+                Builders<T>.Update.Combine(update, Builders<T>.Update.Set(e => e.GroupId, target.GroupId).Set(e => e.UpdatedAt, now).Inc(e => e.Version, 1)),
                 new FindOneAndUpdateOptions<T> { ReturnDocument = ReturnDocument.After },
                 cancellationToken).ConfigureAwait(false);
             if (changed is not null)
             {
-                return (EntryChange.Done, changed);
+                if (await IsReleasedAsync(target, groupDeletion).ConfigureAwait(false))
+                {
+                    changed = await entries.FindVisibleAsync(caller, id, CancellationToken.None).ConfigureAwait(false);
+                }
+                return changed is null ? (EntryChange.NotFound, null) : (EntryChange.Done, changed);
             }
 
             return await entries.FindVisibleAsync(caller, id, cancellationToken).ConfigureAwait(false) switch
@@ -99,6 +120,12 @@ namespace TheGateKeeper.Server.Entries
                 _ => (EntryChange.NotAllowed, null),
             };
         }
+
+        /// <summary>
+        /// The group can be deleted between the check of the target and the write.
+        /// </summary>
+        private static async Task<bool> IsReleasedAsync(EntryTarget target, GroupDeletion groupDeletion) =>
+            target.GroupId is not null && await groupDeletion.ReleaseIfGroupIsGoneAsync(target.GroupId).ConfigureAwait(false);
 
         public static async Task<EntryChange> DeleteAsync<T>(this IMongoCollection<T> entries, EntryCaller caller, string id, CancellationToken cancellationToken) where T : EntryDaoV1
         {

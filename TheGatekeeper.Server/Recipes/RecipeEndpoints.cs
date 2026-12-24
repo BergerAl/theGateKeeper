@@ -107,7 +107,7 @@ namespace TheGateKeeper.Server.Recipes
         /// </summary>
         internal static async Task<IResult> CreateAsync(
             [FromBody] RecipeInputDtoV1 body, ClaimsPrincipal user, IGroupMembership membership, IRecipeRepository repository,
-            GroupDeletion groupDeletion, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
+            ILoggerFactory loggerFactory, CancellationToken cancellationToken)
         {
             if (RecipeInput.TryRead(body, out var content) is { } problem)
             {
@@ -118,22 +118,17 @@ namespace TheGateKeeper.Server.Recipes
                 return TokenWithoutUserId(loggerFactory);
             }
 
-            var group = await membership.FindGroupAsync(user, body.GroupId, cancellationToken).ConfigureAwait(false);
-            if (body.GroupId is not null && group is null)
+            if (await EntryTarget.ReadAsync(user, membership, body.GroupId, cancellationToken).ConfigureAwait(false) is not { } target)
             {
                 return NotInGroup();
             }
 
-            var recipe = await repository.CreateAsync(caller, content, group?.Id, cancellationToken).ConfigureAwait(false);
+            var recipe = await repository.CreateAsync(caller, content, target, cancellationToken).ConfigureAwait(false);
             if (recipe is null)
             {
                 return Results.Conflict(new { message = $"You can add at most {RecipeRepository.MaxPerCreator} recipes." });
             }
-            if (group is not null && await groupDeletion.ReleaseIfGroupIsGoneAsync(group.Id).ConfigureAwait(false))
-            {
-                recipe = await repository.FindAsync(caller, recipe.Id, cancellationToken).ConfigureAwait(false);
-            }
-            return recipe is null ? RecipeNotFound() : Results.Created($"/api/recipes/{recipe.Id}", ToDto(caller, recipe));
+            return Results.Created($"/api/recipes/{recipe.Id}", ToDto(caller, recipe));
         }
 
         /// <summary>
@@ -141,7 +136,7 @@ namespace TheGateKeeper.Server.Recipes
         /// </summary>
         internal static async Task<IResult> ChangeAsync(
             string recipeId, [FromBody] RecipeInputDtoV1 body, ClaimsPrincipal user, IGroupMembership membership, IRecipeRepository repository,
-            GroupDeletion groupDeletion, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
+            ILoggerFactory loggerFactory, CancellationToken cancellationToken)
         {
             if (body.Version is not { } version)
             {
@@ -168,20 +163,15 @@ namespace TheGateKeeper.Server.Recipes
                 return Outdated(caller, current);
             }
 
-            var group = await membership.FindGroupAsync(user, body.GroupId, cancellationToken).ConfigureAwait(false);
-            if (body.GroupId is not null && group is null)
+            if (await EntryTarget.ReadAsync(user, membership, body.GroupId, cancellationToken).ConfigureAwait(false) is not { } target)
             {
                 return NotInGroup();
             }
 
-            var (change, recipe) = await repository.ChangeAsync(caller, recipeId, version, content, group?.Id, cancellationToken).ConfigureAwait(false);
-            if (change == EntryChange.Done && group is not null && await groupDeletion.ReleaseIfGroupIsGoneAsync(group.Id).ConfigureAwait(false))
-            {
-                recipe = await repository.FindAsync(caller, recipeId, cancellationToken).ConfigureAwait(false);
-            }
+            var (change, recipe) = await repository.ChangeAsync(caller, recipeId, version, content, target, cancellationToken).ConfigureAwait(false);
             return change switch
             {
-                EntryChange.Done when recipe is not null => Results.Ok(ToDto(caller, recipe)),
+                EntryChange.Done => Results.Ok(ToDto(caller, recipe!)),
                 EntryChange.Outdated => Outdated(caller, recipe!),
                 EntryChange.NotAllowed => Forbidden("Only the person who added this recipe or the admin can move it, and only the person who added it can make it personal."),
                 _ => RecipeNotFound(),

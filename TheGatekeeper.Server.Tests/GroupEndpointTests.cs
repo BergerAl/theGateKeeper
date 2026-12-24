@@ -207,7 +207,7 @@ public sealed class GroupEndpointTests
 
         var body = await client.GetStringAsync("/api/groups");
 
-        Assert.AreEqual($$"""[{"id":"{{id}}","name":"Family","members":[{"userId":"id-gone","username":null,"accountDeleted":true},{"userId":"id-alice","username":"alice","accountDeleted":false}]}]""", body);
+        Assert.AreEqual($$"""[{"id":"{{id}}","name":"Family","members":[{"userId":"id-gone","username":null,"accountDeleted":true},{"userId":"id-alice","username":"alice","accountDeleted":false}],"isBeingDeleted":false}]""", body);
     }
 
     [TestMethod]
@@ -397,7 +397,7 @@ public sealed class GroupEndpointTests
         using var remove = await client.DeleteAsync($"/api/groups/{id}/members/id-gone");
 
         Assert.AreEqual(HttpStatusCode.OK, list.StatusCode);
-        Assert.AreEqual($$"""[{"id":"{{id}}","name":"Family","members":[{"userId":"id-alice","username":null,"accountDeleted":false},{"userId":"id-gone","username":null,"accountDeleted":false}]}]""",
+        Assert.AreEqual($$"""[{"id":"{{id}}","name":"Family","members":[{"userId":"id-alice","username":null,"accountDeleted":false},{"userId":"id-gone","username":null,"accountDeleted":false}],"isBeingDeleted":false}]""",
             await list.Content.ReadAsStringAsync());
         Assert.AreEqual(HttpStatusCode.NoContent, remove.StatusCode);
         Assert.AreEqual(HttpStatusCode.BadGateway, add.StatusCode);
@@ -452,7 +452,7 @@ public sealed class StartUpServiceTests
     internal static GroupDeletion NothingToRelease() => Deletion(new InMemoryGroups().Client);
 
     internal static GroupDeletion Deletion(IMongoClient client) =>
-        new(new GroupRepository(client, TimeProvider.System), [new RecipeRepository(client, TimeProvider.System)], NullLogger<GroupDeletion>.Instance);
+        new(new GroupRepository(client, TimeProvider.System), [new GroupEntries<RecipeDaoV1>(client, RecipeDaoV1.CollectionName)], NullLogger<GroupDeletion>.Instance);
 
     [TestMethod]
     public async Task GroupIndexes_AreCreatedAlthoughTheOtherStepsFail()

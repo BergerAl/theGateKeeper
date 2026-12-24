@@ -52,6 +52,7 @@ internal sealed class InMemoryCollection<T> where T : class
             .Returns(call => Run("Insert", () =>
             {
                 var document = call.Arg<T>().ToBsonDocument();
+                document.ToBson();
                 _checkUnique?.Invoke(document, _documents);
                 _documents.Add(document);
                 return true;
@@ -119,6 +120,7 @@ internal sealed class InMemoryCollection<T> where T : class
     private List<BsonDocument> Matching(FilterDefinition<T> filter)
     {
         var rendered = filter.Render(Args());
+        rendered.ToBson(); // Throws, as the real driver does, on text that cannot be sent.
         LastFilter = rendered;
         return _documents.Where(d => Matches(d, rendered)).ToList();
     }
@@ -202,6 +204,7 @@ internal sealed class InMemoryCollection<T> where T : class
                     throw new NotSupportedException(operation);
             }
         }
+        changed.ToBson();
         _checkUnique?.Invoke(changed, _documents.Where(d => !ReferenceEquals(d, document)));
         document.Clear();
         document.AddRange(changed);

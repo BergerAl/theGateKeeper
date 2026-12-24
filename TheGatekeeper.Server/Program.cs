@@ -51,10 +51,9 @@ builder.Services.AddSingleton<IConnectionManager, ConnectionManager>();
 builder.Services.AddSingleton<IUserVoteRepository, UserVoteRepository>();
 builder.Services.AddSingleton<IGroupRepository, GroupRepository>();
 builder.Services.AddSingleton<IGroupMembership, GroupMembership>();
-builder.Services.AddSingleton<RecipeRepository>();
-builder.Services.AddSingleton<IRecipeRepository>(sp => sp.GetRequiredService<RecipeRepository>());
-// Every collection whose entries can belong to a group must be registered as IGroupEntries.
-builder.Services.AddSingleton<IGroupEntries>(sp => sp.GetRequiredService<RecipeRepository>());
+builder.Services.AddSingleton<IRecipeRepository, RecipeRepository>();
+// Needed for every type of entry, or deleting a group hides its entries from everyone. A test checks this.
+builder.Services.AddSingleton<IGroupEntries>(sp => new GroupEntries<RecipeDaoV1>(sp.GetRequiredService<IMongoClient>(), RecipeDaoV1.CollectionName));
 builder.Services.AddSingleton<GroupDeletion>();
 builder.Services.AddSingleton<DtoMapper>();
 builder.Services.AddHttpClient();

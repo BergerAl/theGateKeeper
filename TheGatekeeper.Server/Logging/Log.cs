@@ -292,16 +292,16 @@ namespace TheGateKeeper.Server.Logging
         public static void TokenWithoutUserId(this ILogger logger) => s_tokenWithoutUserId(logger, null);
         public static void GroupRequestFailed(this ILogger logger, string userId, string groupId, Exception ex) => s_groupRequestFailed(logger, userId, groupId, ex);
 
-        private static readonly Action<ILogger, string, Exception?> s_releasingEntriesFailed =
-            LoggerMessage.Define<string>(LogLevel.Error, new EventId(1902, nameof(ReleasingEntriesFailed)), "Group {GroupId} was deleted, but the last check of its entries failed. The next start repeats it");
+        private static readonly Action<ILogger, string, Exception?> s_groupDeletionFinished =
+            LoggerMessage.Define<string>(LogLevel.Warning, new EventId(1902, nameof(GroupDeletionFinished)), "Finished the deletion of group {GroupId}, which had broken off");
         private static readonly Action<ILogger, string, Exception?> s_entriesOfDeletedGroupReleased =
             LoggerMessage.Define<string>(LogLevel.Warning, new EventId(1903, nameof(EntriesOfDeletedGroupReleased)), "Entries still named the deleted group {GroupId}, they are personal now");
-        private static readonly Action<ILogger, Exception?> s_deletedGroupsCheckFailed =
-            LoggerMessage.Define(LogLevel.Error, new EventId(1904, nameof(DeletedGroupsCheckFailed)), "Could not check for entries of deleted groups");
+        private static readonly Action<ILogger, Exception?> s_finishingGroupDeletionsFailed =
+            LoggerMessage.Define(LogLevel.Error, new EventId(1904, nameof(FinishingGroupDeletionsFailed)), "Could not finish group deletions that broke off");
 
-        public static void ReleasingEntriesFailed(this ILogger logger, string groupId, Exception ex) => s_releasingEntriesFailed(logger, groupId, ex);
+        public static void GroupDeletionFinished(this ILogger logger, string groupId) => s_groupDeletionFinished(logger, groupId, null);
         public static void EntriesOfDeletedGroupReleased(this ILogger logger, string groupId) => s_entriesOfDeletedGroupReleased(logger, groupId, null);
-        public static void DeletedGroupsCheckFailed(this ILogger logger, Exception ex) => s_deletedGroupsCheckFailed(logger, ex);
+        public static void FinishingGroupDeletionsFailed(this ILogger logger, Exception ex) => s_finishingGroupDeletionsFailed(logger, ex);
 
         // Recipes 2000-2099: ids only, never titles or other content
         private static readonly Action<ILogger, string, string, Exception?> s_recipeRequestFailed =

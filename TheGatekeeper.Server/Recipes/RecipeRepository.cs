@@ -11,8 +11,7 @@ namespace TheGateKeeper.Server.Recipes
     internal sealed record RecipeQuery(string? Text, bool PersonalOnly, string? GroupId, string? Tag, bool FavouritesOnly, string? Before);
 
     /// <summary>
-    /// Every method takes the caller and only touches what <see cref="EntryAccess"/> lets them. Pass only groups the
-    /// caller is a member of.
+    /// Every method takes the caller and only touches what <see cref="EntryAccess"/> lets them.
     /// </summary>
     internal interface IRecipeRepository
     {
@@ -22,9 +21,9 @@ namespace TheGateKeeper.Server.Recipes
         Task<RecipeDaoV1?> FindAsync(EntryCaller caller, string id, CancellationToken cancellationToken);
 
         /// <returns>Null when the caller has reached <see cref="RecipeRepository.MaxPerCreator"/>.</returns>
-        Task<RecipeDaoV1?> CreateAsync(EntryCaller caller, RecipeDaoV1 content, string? groupId, CancellationToken cancellationToken);
+        Task<RecipeDaoV1?> CreateAsync(EntryCaller caller, RecipeDaoV1 content, EntryTarget target, CancellationToken cancellationToken);
 
-        Task<(EntryChange Change, RecipeDaoV1? Recipe)> ChangeAsync(EntryCaller caller, string id, long version, RecipeDaoV1 content, string? groupId, CancellationToken cancellationToken);
+        Task<(EntryChange Change, RecipeDaoV1? Recipe)> ChangeAsync(EntryCaller caller, string id, long version, RecipeDaoV1 content, EntryTarget target, CancellationToken cancellationToken);
 
         /// <summary>
         /// Keeps the version, so that a change somebody is typing can still be saved.
@@ -35,7 +34,7 @@ namespace TheGateKeeper.Server.Recipes
         Task<EntryChange> DeleteAsync(EntryCaller caller, string id, CancellationToken cancellationToken);
     }
 
-    internal sealed class RecipeRepository(IMongoClient mongoClient, TimeProvider timeProvider) : IRecipeRepository, IGroupEntries
+    internal sealed class RecipeRepository(IMongoClient mongoClient, GroupDeletion groupDeletion, TimeProvider timeProvider) : IRecipeRepository
     {
         public const int PageSize = 50;
         public const int MaxPerCreator = 1000;
@@ -58,7 +57,7 @@ namespace TheGateKeeper.Server.Recipes
             }
 
             var filters = new List<FilterDefinition<RecipeDaoV1>> { EntryAccess.MaySee<RecipeDaoV1>(caller) };
-            foreach (var word in RecipeInput.ToSearchForm(query.Text ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+            foreach (var word in RecipeInput.ToSearchForm(query.Text).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
             {
                 filters.Add(s_filter.Regex(r => r.SearchText, new BsonRegularExpression(Regex.Escape(word))));
             }
@@ -94,7 +93,7 @@ namespace TheGateKeeper.Server.Recipes
         public Task<RecipeDaoV1?> FindAsync(EntryCaller caller, string id, CancellationToken cancellationToken) =>
             _collection.FindVisibleAsync(caller, id, cancellationToken);
 
-        public async Task<RecipeDaoV1?> CreateAsync(EntryCaller caller, RecipeDaoV1 content, string? groupId, CancellationToken cancellationToken)
+        public async Task<RecipeDaoV1?> CreateAsync(EntryCaller caller, RecipeDaoV1 content, EntryTarget target, CancellationToken cancellationToken)
         {
             // Creates at the same moment can exceed the limit by a few, which does no harm.
             var count = await _collection.CountDocumentsAsync(s_filter.Eq(r => r.CreatorId, caller.UserId), cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -103,16 +102,11 @@ namespace TheGateKeeper.Server.Recipes
                 return null;
             }
 
-            content.Id = ObjectId.GenerateNewId().ToString();
-            content.CreatorId = caller.UserId;
-            content.GroupId = groupId;
-            content.CreatedAt = content.UpdatedAt = UtcNow;
-            await _collection.InsertOneAsync(content, cancellationToken: cancellationToken).ConfigureAwait(false);
-            return content;
+            return await _collection.InsertAsync(caller, content, target, groupDeletion, UtcNow, cancellationToken).ConfigureAwait(false);
         }
 
-        public Task<(EntryChange Change, RecipeDaoV1? Recipe)> ChangeAsync(EntryCaller caller, string id, long version, RecipeDaoV1 content, string? groupId, CancellationToken cancellationToken) =>
-            _collection.ChangeAsync(caller, id, version, groupId, s_update
+        public Task<(EntryChange Change, RecipeDaoV1? Recipe)> ChangeAsync(EntryCaller caller, string id, long version, RecipeDaoV1 content, EntryTarget target, CancellationToken cancellationToken) =>
+            _collection.ChangeAsync(caller, id, version, target, s_update
                 .Set(r => r.Title, content.Title)
                 .Set(r => r.Servings, content.Servings)
                 .Set(r => r.PreparationMinutes, content.PreparationMinutes)
@@ -122,8 +116,7 @@ namespace TheGateKeeper.Server.Recipes
                 .Set(r => r.Notes, content.Notes)
                 .Set(r => r.Tags, content.Tags)
                 .Set(r => r.SourceLink, content.SourceLink)
-                .Set(r => r.SearchText, content.SearchText)
-                .Set(r => r.UpdatedAt, UtcNow), cancellationToken);
+                .Set(r => r.SearchText, content.SearchText), groupDeletion, UtcNow, cancellationToken);
 
         public async Task<bool> SetFavouriteAsync(EntryCaller caller, string id, bool favourite, CancellationToken cancellationToken)
         {
@@ -141,18 +134,5 @@ namespace TheGateKeeper.Server.Recipes
 
         public Task<EntryChange> DeleteAsync(EntryCaller caller, string id, CancellationToken cancellationToken) =>
             _collection.DeleteAsync(caller, id, cancellationToken);
-
-        public Task ReleaseAsync(string groupId, CancellationToken cancellationToken) => _collection.UpdateManyAsync(
-            s_filter.Eq(r => r.GroupId, groupId),
-            s_update.Set(r => r.GroupId, null).Inc(r => r.Version, 1),
-            cancellationToken: cancellationToken);
-
-        public async Task<IReadOnlyCollection<string>> GetUsedGroupIdsAsync(CancellationToken cancellationToken)
-        {
-            var shared = await _collection.Find(s_filter.Ne(r => r.GroupId, null))
-                .Project<RecipeDaoV1>(Builders<RecipeDaoV1>.Projection.Include(r => r.GroupId))
-                .ToListAsync(cancellationToken).ConfigureAwait(false);
-            return shared.Select(r => r.GroupId!).ToHashSet(StringComparer.Ordinal);
-        }
     }
 }

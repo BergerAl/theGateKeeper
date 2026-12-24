@@ -11,6 +11,11 @@ public class GroupDtoV1
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public List<GroupMemberDtoV1> Members { get; set; } = [];
+
+    /// <summary>
+    /// A deletion broke off. Deleting the group again finishes it.
+    /// </summary>
+    public bool IsBeingDeleted { get; set; }
 }
 
 [ExportTsInterface]

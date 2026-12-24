@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -377,20 +378,26 @@ public sealed class RecipeEndpointTests
     public async Task Repository_ChecksTheAccessWithoutHelpFromTheEndpoint()
     {
         using var setup = new Setup();
-        var repository = new RecipeRepository(setup.Factory.Groups.Client, TimeProvider.System);
+        var repository = new RecipeRepository(setup.Factory.Groups.Client, StartUpServiceTests.Deletion(setup.Factory.Groups.Client), TimeProvider.System);
         var personal = setup.Add("alice");
         var shared = setup.Add("alice", setup.Family);
+        var club = setup.Factory.Groups.Add("Club", "id-carol", "id-admin");
         var before = setup.Snapshot();
         foreach (var (user, isAdmin) in new[] { ("id-carol", false), ("id-admin", true) })
         {
             var claims = new List<Claim> { new("sub", user), new("realm_access", isAdmin ? """{"roles":["Admin"]}""" : "{}") };
-            var caller = (await EntryCaller.ReadAsync(new ClaimsPrincipal(new ClaimsIdentity(claims, "Bearer")), new GroupMembership(setup.Factory.Groups.Client), default))!;
+            var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, "Bearer"));
+            var membership = new GroupMembership(setup.Factory.Groups.Client);
+            var caller = (await EntryCaller.ReadAsync(principal, membership, default))!;
+            var toPersonal = (await EntryTarget.ReadAsync(principal, membership, null, default))!;
+            var toOwnGroup = (await EntryTarget.ReadAsync(principal, membership, club, default))!;
+            Assert.IsNull(await EntryTarget.ReadAsync(principal, membership, setup.Family, default));
             Assert.AreEqual(isAdmin, caller.IsAdmin);
             foreach (var id in new[] { personal, shared })
             {
                 Assert.IsNull(await repository.FindAsync(caller, id, default));
-                Assert.AreEqual(EntryChange.NotFound, (await repository.ChangeAsync(caller, id, 1, new RecipeDaoV1 { Title = "x" }, null, default)).Change);
-                Assert.AreEqual(EntryChange.NotFound, (await repository.ChangeAsync(caller, id, 1, new RecipeDaoV1 { Title = "x" }, setup.Family, default)).Change);
+                Assert.AreEqual(EntryChange.NotFound, (await repository.ChangeAsync(caller, id, 1, new RecipeDaoV1 { Title = "x" }, toPersonal, default)).Change);
+                Assert.AreEqual(EntryChange.NotFound, (await repository.ChangeAsync(caller, id, 1, new RecipeDaoV1 { Title = "x" }, toOwnGroup, default)).Change);
                 Assert.IsFalse(await repository.SetFavouriteAsync(caller, id, true, default));
             }
             Assert.AreEqual(EntryChange.NotFound, await repository.DeleteAsync(caller, personal, default));
@@ -472,36 +479,85 @@ public sealed class RecipeEndpointTests
     }
 
     [TestMethod]
-    [DataRow("UpdateMany", 1)]
-    [DataRow("UpdateMany", 2)]
-    [DataRow("Delete", 1)]
-    public async Task DeletionThatBreaksOff_CanBeRepeatedOrIsRepairedAtTheNextStart(string failing, int call)
+    [DataRow("UpdateMany", false)]
+    [DataRow("UpdateMany", true)]
+    [DataRow("Delete", false)]
+    [DataRow("Delete", true)]
+    public async Task DeletionThatBreaksOff_IsFinishedByTheAdminOrTheNextStart(string failing, bool restart)
     {
         using var setup = new Setup();
         var id = setup.Add("alice", setup.Family);
-        var calls = 0;
-        Task Fail(string method) => method == failing && ++calls == call ? throw new MongoException("down") : Task.CompletedTask;
-        setup.Recipes.Before = Fail;
-        setup.Factory.Groups.Before = Fail;
-
+        Task Fail(string method) => method == failing ? throw new MongoException("down") : Task.CompletedTask;
+        setup.Recipes.Before = setup.Factory.Groups.Before = Fail;
         using var broken = await setup.Admin.DeleteAsync($"/api/groups/{setup.Family}");
         setup.Recipes.Before = setup.Factory.Groups.Before = null;
 
-        if (call == 2)
+        Assert.AreEqual(HttpStatusCode.InternalServerError, broken.StatusCode);
+        Assert.AreEqual(0, setup.Factory.Groups.Find(setup.Family)!.MemberIds.Count);
+        Assert.IsTrue((await setup.Admin.GetFromJsonAsync<GroupDtoV1[]>("/api/groups"))!.Single().IsBeingDeleted);
+        var client = setup.Factory.Groups.Client;
+        Assert.AreEqual(GroupChange.GroupNotFound, await new GroupRepository(client, TimeProvider.System).AddMemberAsync(setup.Family, "id-bob", default));
+
+        if (restart)
         {
-            // Only the last check failed: the group is gone, and nothing was lost.
-            Assert.AreEqual(HttpStatusCode.NoContent, broken.StatusCode);
+            await new StartUpService(client, StartUpServiceTests.Deletion(client), NullLogger<StartUpService>.Instance).StartAsync(default);
         }
         else
         {
-            Assert.AreEqual(HttpStatusCode.InternalServerError, broken.StatusCode);
-            Assert.AreEqual(0, setup.Factory.Groups.Find(setup.Family)!.MemberIds.Count);
-            Assert.AreEqual(GroupChange.GroupNotFound, await new GroupRepository(setup.Factory.Groups.Client, TimeProvider.System).AddMemberAsync(setup.Family, "id-bob", default));
             using var again = await setup.Admin.DeleteAsync($"/api/groups/{setup.Family}");
             Assert.AreEqual(HttpStatusCode.NoContent, again.StatusCode);
         }
         Assert.IsNull(setup.Factory.Groups.Find(setup.Family));
-        Assert.IsNull(setup.Find(id)!.GroupId);
+        Assert.AreEqual(s_ok, (await SendAsync(setup.Alice, "GET", $"/{id}")).Status);
+    }
+
+    [TestMethod]
+    public void EveryTypeOfEntry_IsReleasedWithItsGroup()
+    {
+        using var setup = new Setup();
+        var types = typeof(EntryDaoV1).Assembly.GetTypes().Where(t => t.IsSubclassOf(typeof(EntryDaoV1)) && !t.IsAbstract).ToList();
+        var registered = setup.Factory.Services.GetServices<IGroupEntries>().Select(e => e.GetType()).ToList();
+
+        CollectionAssert.Contains(types, typeof(RecipeDaoV1));
+        CollectionAssert.AreEquivalent(types.Select(t => typeof(GroupEntries<>).MakeGenericType(t)).ToList(), registered);
+    }
+
+    [TestMethod]
+    public async Task UnusualCharacters_GiveNoServerError()
+    {
+        using var setup = new Setup();
+        var id = setup.Add("alice");
+        foreach (var text in new[] { "\uFFFE", "\uFFFF", "\0", "a\0b", "\u00AD", "\uFEFF", "mu\u0308sli", "\u0301", "\U0001F468\u200D\U0001F373" })
+        {
+            var escaped = Uri.EscapeDataString(text);
+            foreach (var query in new[] { $"?search={escaped}", $"?tag={escaped}", $"?groupId={escaped}", $"?before={escaped}" })
+            {
+                Assert.AreEqual(s_ok, (await SendAsync(setup.Alice, "GET", query)).Status, query);
+            }
+            var body = Body($"x{text}", null, 1, ("notes", text), ("tags", new[] { text }), ("steps", new[] { text }), ("ingredients", new[] { new { name = $"x{text}" } }));
+            Assert.AreEqual(HttpStatusCode.Created, (await SendAsync(setup.Alice, "POST", "", body)).Status, escaped);
+        }
+        foreach (var query in new[] { "?search=%ED%A0%80", "?tag=%FF", "?search=%00" })
+        {
+            Assert.AreEqual(s_ok, (await SendAsync(setup.Alice, "GET", query)).Status, query);
+        }
+        // Half of a character pair, as raw JSON.
+        foreach (var json in new[] { """{"title":"a\ud800","version":1}""", """{"title":"a","version":1,"tags":["\udc00"]}""", """{"title":"a","version":1,"steps":["\ud800x"]}""" })
+        {
+            using var response = await setup.Alice.PutAsync($"/api/recipes/{id}", new StringContent(json, Encoding.UTF8, "application/json"));
+            Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode, json);
+        }
+    }
+
+    [TestMethod]
+    public async Task Search_IgnoresSoftHyphens()
+    {
+        using var setup = new Setup();
+        await SendAsync(setup.Alice, "POST", "", Body("To\u00ADma\u00ADto soup", more: ("tags", new[] { "ve\u00ADgan", "vegan" })));
+
+        Assert.AreEqual(1, (await TitlesAsync(setup.Alice, "?search=tomato")).Length);
+        Assert.AreEqual(1, (await TitlesAsync(setup.Alice, "?search=to%C2%ADmato&tag=ve%C2%ADgan")).Length);
+        CollectionAssert.AreEqual(new[] { "vegan" }, setup.Recipes.All().Single().Tags);
     }
 
     [TestMethod]
@@ -600,6 +656,15 @@ public sealed class RecipeEndpointTests
     [DataRow("example.com", "")]
     [DataRow("https:example.com", "")]
     [DataRow("https:/example.com", "")]
+    [DataRow("https://192.168.1.10/a", "https://192.168.1.10/a")]
+    [DataRow("https://[::1]/", "https://[::1]/")]
+    [DataRow("https://3sat.example/", "https://3sat.example/")]
+    [DataRow("https://192.168.1.300/recipe", "")]
+    [DataRow("https://1.2.3.4.5/", "")]
+    [DataRow("https://example.1/", "")]
+    [DataRow("https://example.1./", "")]
+    [DataRow("https://example.0x1/", "")]
+    [DataRow("https://./", "")]
     [DataRow("https://", "")]
     [DataRow("https:///path", "")]
     [DataRow("https://user:secret@example.com/", "")]
@@ -670,7 +735,6 @@ public sealed class RecipeEndpointTests
     [DataRow("$1", "a.b*c [x] $1 ^\\d+|")]
     [DataRow("^\\d+|", "a.b*c [x] $1 ^\\d+|")]
     [DataRow("m\u00DCSLI", "M\u00FCsli")]
-    [DataRow("mu\u0308sli", "M\u00FCsli")]
     [DataRow(".*", null)]
     [DataRow("t.mato", null)]
     [DataRow("a|b", null)]

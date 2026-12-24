@@ -43,7 +43,7 @@ namespace TheGateKeeper.Server.InfrastructureService
                 new CreateIndexOptions { Name = "creatorId_groupId" }, cancellationToken),
             CreateIndexAsync(RecipeDaoV1.CollectionName, Builders<RecipeDaoV1>.IndexKeys.Ascending(r => r.GroupId).Descending(r => r.Id),
                 new CreateIndexOptions { Name = "groupId" }, cancellationToken),
-            ReleaseEntriesOfDeletedGroupsAsync(cancellationToken));
+            FinishGroupDeletionsAsync(cancellationToken));
 
         private async Task PrepareGateKeeperAsync(CancellationToken cancellationToken)
         {
@@ -114,15 +114,15 @@ namespace TheGateKeeper.Server.InfrastructureService
             }
         }
 
-        private async Task ReleaseEntriesOfDeletedGroupsAsync(CancellationToken cancellationToken)
+        private async Task FinishGroupDeletionsAsync(CancellationToken cancellationToken)
         {
             try
             {
-                await _groupDeletion.ReleaseEntriesOfDeletedGroupsAsync(cancellationToken).ConfigureAwait(false);
+                await _groupDeletion.FinishDeletionsAsync(cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
-                _logger.DeletedGroupsCheckFailed(ex);
+                _logger.FinishingGroupDeletionsFailed(ex);
             }
         }
 
