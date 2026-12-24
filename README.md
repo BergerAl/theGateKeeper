@@ -168,6 +168,9 @@ Tokens of the frontend client must contain the audience `thegatekeeper-api`
 
 Without it every authenticated call answers `401`.
 
+Tokens must also contain the user id `sub`. Keycloak 25 and later add it through the client scope `basic`: check that it is a
+*Default* scope under *Client scopes*, and that *Client scopes* → *Evaluate* → *Generated access token* shows `sub`.
+
 ### 2. Service account for reading users
 
 The backend reads the user list with its own client instead of the master admin:
