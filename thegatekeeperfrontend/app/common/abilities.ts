@@ -75,7 +75,7 @@ export function useAbilities(): Abilities {
     return useMemo(() => {
         const isAdmin = auth.isAuthenticated && isAdminToken(accessToken);
         const myGroups = groups.userId === userId ? groups.myGroups : undefined;
-        const failed = groups.userId === userId && groups.failed;
+        const failed = groups.userId === userId && !!groups.failedToken;
         return {
             isLoading: auth.isLoading,
             isAuthenticated: auth.isAuthenticated,

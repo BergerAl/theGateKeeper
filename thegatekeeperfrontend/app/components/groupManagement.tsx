@@ -28,6 +28,8 @@ import { addGroupMember, createGroup, deleteGroup, loadGroups, removeGroupMember
 import { GroupDtoV1 } from '@/types';
 import { useAbilities } from '../common/abilities';
 
+const messageOf = (err: unknown) => err instanceof Error ? err.message : 'The request failed.';
+
 /** The backend checks the same limit. */
 const MAX_NAME_LENGTH = 50;
 const breakLongWords = { overflowWrap: 'anywhere' } as const;
@@ -47,10 +49,11 @@ const GroupCard: React.FC<GroupCardProps> = ({ group, usernames, busy, onRename,
     const candidates = usernames.filter(name => !group.members.some(member => member.username === name));
     // The selected user can disappear from the list when it loads again.
     const username = candidates.includes(selected) ? selected : '';
+    const label = candidates.length > 0 ? 'Add member' : usernames.length > 0 ? 'No more users to add' : 'No user list';
     const labelId = `add-member-${group.id}`;
 
     return (
-        <Paper variant="outlined" component="section" aria-label={group.name} sx={{ p: 1.5, mt: 1.5 }}>
+        <Paper variant="outlined" component="section" aria-label={group.name} tabIndex={-1} sx={{ p: 1.5, mt: 1.5 }}>
             <Box sx={{ display: 'flex', alignItems: 'center' }}>
                 <Typography component="h3" sx={{ flex: 1, minWidth: 0, fontWeight: 'bold', ...breakLongWords }}>{group.name}</Typography>
                 <IconButton aria-label={`Rename group ${group.name}`} disabled={busy} onClick={onRename}><EditIcon fontSize="small" /></IconButton>
@@ -59,13 +62,13 @@ const GroupCard: React.FC<GroupCardProps> = ({ group, usernames, busy, onRename,
             {group.members.length === 0 && <Typography variant="body2" color="text.secondary">No members yet</Typography>}
             <List dense disablePadding>
                 {group.members.map(member => {
-                    const name = member.username ?? 'Deleted account';
+                    const name = member.username ?? (member.accountDeleted ? 'Deleted account' : 'Name unknown right now');
                     return (
                         <ListItem
                             key={member.userId}
                             disableGutters
                             secondaryAction={
-                                <IconButton edge="end" aria-label={`Remove ${name} from ${group.name}`} disabled={busy} onClick={() => onRemove(member.userId)}>
+                                <IconButton edge="end" aria-label={`Remove ${member.username ?? member.userId} from ${group.name}`} disabled={busy} onClick={() => onRemove(member.userId)}>
                                     <PersonRemoveIcon fontSize="small" />
                                 </IconButton>
                             }
@@ -77,10 +80,10 @@ const GroupCard: React.FC<GroupCardProps> = ({ group, usernames, busy, onRename,
             </List>
             <Box sx={{ display: 'flex', gap: 1, mt: 1 }}>
                 <FormControl size="small" sx={{ flex: 1, minWidth: 0 }} disabled={busy || candidates.length === 0}>
-                    <InputLabel id={labelId}>{candidates.length > 0 ? 'Add member' : 'No more users to add'}</InputLabel>
+                    <InputLabel id={labelId}>{label}</InputLabel>
                     <Select
                         labelId={labelId}
-                        label={candidates.length > 0 ? 'Add member' : 'No more users to add'}
+                        label={label}
                         value={username}
                         onChange={event => setSelected(event.target.value)}
                     >
@@ -109,27 +112,52 @@ export const GroupManagement: React.FC = () => {
     const [newName, setNewName] = useState('');
     const [renaming, setRenaming] = useState<{ group: GroupDtoV1, name: string }>();
     const [deleting, setDeleting] = useState<GroupDtoV1>();
+    const rootRef = useRef<HTMLDivElement>(null);
+    const alertRef = useRef<HTMLDivElement>(null);
+    const focusTargets = useRef<(HTMLElement | null)[]>([]);
 
-    /** Runs a change and loads the groups again, also after an error: another tab may have changed them. */
-    const run = useCallback(async (change?: () => Promise<unknown>): Promise<boolean> => {
+    /**
+     * Runs a change and loads the groups again, also after an error: another tab may have changed them.
+     * Returns whether the change succeeded, whatever happens to the reload.
+     */
+    const run = async (change: () => Promise<unknown>): Promise<boolean> => {
+        const focused = document.activeElement as HTMLElement | null;
+        focusTargets.current = [focused, focused?.closest('section') ?? null, rootRef.current];
         setBusy(true);
         setError('');
-        let message = '';
-        const failed = (err: unknown) => { message ||= err instanceof Error ? err.message : 'The request failed.'; };
-        await change?.().catch(failed);
-        await loadGroups(accessToken).then(setGroups).catch(failed);
-        setError(message);
+        const changeError = await change().then(() => '', messageOf);
+        const reloadError = await loadGroups(accessToken).then(setGroups).then(() => '', messageOf);
+        setError(changeError || (reloadError && `Your change was saved, but the list could not be loaded again. ${reloadError}`));
         setBusy(false);
-        return !message;
+        return !changeError;
+    };
+
+    const loadAll = useCallback(async () => {
+        setBusy(true);
+        setError('');
+        const loadUsernames = async () => {
+            const response = await fetch(`${domainUrlPrefix()}/api/keycloak/users`, { headers: { Authorization: `Bearer ${accessToken}` } }).catch(() => undefined);
+            if (!response?.ok) throw new Error('The user list could not be loaded. You can add members again later.');
+            setUsernames((await response.json() as { username: string }[]).map(user => user.username));
+        };
+        const [groupsError, usersError] = await Promise.all([
+            loadGroups(accessToken).then(setGroups).then(() => '', messageOf),
+            loadUsernames().then(() => '', messageOf),
+        ]);
+        setError(groupsError || usersError);
+        setBusy(false);
     }, [accessToken]);
 
-    const loadAll = useCallback(() => {
-        run(async () => {
-            const response = await fetch(`${domainUrlPrefix()}/api/keycloak/users`, { headers: { Authorization: `Bearer ${accessToken}` } }).catch(() => undefined);
-            if (!response?.ok) throw new Error('The user list could not be loaded.');
-            setUsernames((await response.json() as { username: string }[]).map(user => user.username));
-        });
-    }, [accessToken, run]);
+    // The controls are disabled during a change, which drops the keyboard focus. The changed row may be gone afterwards.
+    useEffect(() => {
+        if (busy || document.activeElement !== document.body) return;
+        focusTargets.current.find(target => target?.isConnected && !target.matches(':disabled'))?.focus({ preventScroll: true });
+        focusTargets.current = [];
+    }, [busy]);
+
+    useEffect(() => {
+        if (error) alertRef.current?.scrollIntoView({ block: 'nearest' });
+    }, [error]);
 
     // Once per visit, not after every renewal of the token.
     const loadedRef = useRef(false);
@@ -145,19 +173,23 @@ export const GroupManagement: React.FC = () => {
         if (await run(() => createGroup(accessToken, newName))) setNewName('');
     };
 
-    const rename = (event: React.FormEvent) => {
+    const rename = async (event: React.FormEvent) => {
         event.preventDefault();
-        if (!renaming?.name.trim()) return;
+        if (busy || !renaming?.name.trim()) return;
+        if (await run(() => renameGroup(accessToken, renaming.group.id, renaming.name))) setRenaming(undefined);
+    };
+
+    const cancelRename = () => {
         setRenaming(undefined);
-        run(() => renameGroup(accessToken, renaming.group.id, renaming.name));
+        setError('');
     };
 
     return (
-        <Paper component="section" aria-label="Groups" sx={{ maxWidth: 480, mx: 'auto', my: 2, p: 2 }}>
+        <Paper component="section" aria-label="Groups" ref={rootRef} tabIndex={-1} sx={{ maxWidth: 480, mx: 'auto', my: 2, p: 2 }}>
             <Typography variant="h6" component="h2" color="primary">Groups</Typography>
             <Typography variant="body2" color="text.secondary">Members of a group see recipes and places and share entries with each other.</Typography>
-            {error && (
-                <Alert severity="error" sx={{ mt: 1 }} action={<Button color="inherit" size="small" disabled={busy} onClick={loadAll}>Reload</Button>}>
+            {error && !renaming && (
+                <Alert ref={alertRef} severity="error" sx={{ mt: 1 }} action={<Button color="inherit" size="small" disabled={busy} onClick={loadAll}>Reload</Button>}>
                     {error}
                 </Alert>
             )}
@@ -169,7 +201,7 @@ export const GroupManagement: React.FC = () => {
                     group={group}
                     usernames={usernames}
                     busy={busy}
-                    onRename={() => setRenaming({ group, name: group.name })}
+                    onRename={() => { setError(''); setRenaming({ group, name: group.name }); }}
                     onDelete={() => setDeleting(group)}
                     onAdd={username => run(() => addGroupMember(accessToken, group.id, username))}
                     onRemove={userId => run(() => removeGroupMember(accessToken, group.id, userId))}
@@ -189,10 +221,11 @@ export const GroupManagement: React.FC = () => {
                 </Box>
             )}
 
-            {renaming && <Dialog open onClose={() => setRenaming(undefined)} fullWidth maxWidth="xs">
+            {renaming && <Dialog open onClose={cancelRename} fullWidth maxWidth="xs">
                 <Box component="form" onSubmit={rename}>
                     <DialogTitle>Rename group</DialogTitle>
                     <DialogContent>
+                        {error && <Alert severity="error" sx={{ mb: 1 }}>{error}</Alert>}
                         <TextField
                             autoFocus
                             fullWidth
@@ -204,8 +237,8 @@ export const GroupManagement: React.FC = () => {
                         />
                     </DialogContent>
                     <DialogActions>
-                        <Button onClick={() => setRenaming(undefined)}>Cancel</Button>
-                        <Button type="submit" variant="contained" disabled={!renaming.name.trim()}>Rename</Button>
+                        <Button onClick={cancelRename}>Cancel</Button>
+                        <Button type="submit" variant="contained" disabled={busy || !renaming.name.trim()}>Rename</Button>
                     </DialogActions>
                 </Box>
             </Dialog>}

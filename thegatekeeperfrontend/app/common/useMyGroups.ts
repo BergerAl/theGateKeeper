@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { usePathname } from 'next/navigation';
 import { useAuth } from 'react-oidc-context';
-import { useAppDispatch } from '@/store/hooks';
+import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import { fetchMyGroups } from '@/store/groupCalls';
 import { isCollectionsPage } from './routes';
 
@@ -26,6 +26,13 @@ export function useMyGroups() {
     const collectionsPage = isCollectionsPage(pathname) ? pathname : undefined;
 
     useEffect(load, [load, collectionsPage]);
+
+    // A phone often wakes up with an expired token, which the backend refuses. One more try with each new token.
+    const accessToken = useAuth().user?.access_token;
+    const failedToken = useAppSelector(state => state.groupsSlice.failedToken);
+    useEffect(() => {
+        if (failedToken && accessToken !== failedToken) load();
+    }, [load, accessToken, failedToken]);
 
     useEffect(() => {
         const onVisibilityChange = () => {
