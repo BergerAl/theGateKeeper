@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using System.Security.Claims;
 using TheGatekeeper.Contracts;
 using TheGateKeeper.Server.Authorization;
+using TheGateKeeper.Server.Entries;
 using TheGateKeeper.Server.Keycloak;
 using TheGateKeeper.Server.Logging;
 
@@ -144,11 +145,11 @@ namespace TheGateKeeper.Server.Groups
         }
 
         /// <summary>
-        /// Deletes a group. Its members lose access to it at once. Admins only.
+        /// Deletes a group. Its members lose access to it at once, and its entries become personal again. Admins only.
         /// </summary>
-        internal static async Task<IResult> DeleteAsync(string groupId, IGroupRepository repository, CancellationToken cancellationToken)
+        internal static async Task<IResult> DeleteAsync(string groupId, GroupDeletion groupDeletion)
         {
-            return await repository.DeleteAsync(groupId, cancellationToken).ConfigureAwait(false)
+            return await groupDeletion.DeleteAsync(groupId).ConfigureAwait(false)
                 ? Results.NoContent()
                 : GroupNotFound();
         }

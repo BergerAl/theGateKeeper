@@ -1,8 +1,9 @@
 using MongoDB.Driver;
-using System.Linq.Expressions;
 using TheGatekeeper.Contracts;
+using TheGateKeeper.Server.Entries;
 using TheGateKeeper.Server.Groups;
 using TheGateKeeper.Server.Logging;
+using TheGateKeeper.Server.Recipes;
 using TheGateKeeper.Server.UserVotes;
 
 namespace TheGateKeeper.Server.InfrastructureService
@@ -15,10 +16,12 @@ namespace TheGateKeeper.Server.InfrastructureService
         private const int NamespaceExistsErrorCode = 48;
         private readonly ILogger<StartUpService> _logger;
         private readonly IMongoDatabase _database;
+        private readonly GroupDeletion _groupDeletion;
 
-        public StartUpService(IMongoClient mongoClient, ILogger<StartUpService> logger)
+        public StartUpService(IMongoClient mongoClient, GroupDeletion groupDeletion, ILogger<StartUpService> logger)
         {
             _database = mongoClient.GetDatabase("gateKeeper");
+            _groupDeletion = groupDeletion;
             _logger = logger;
         }
 
@@ -28,14 +31,19 @@ namespace TheGateKeeper.Server.InfrastructureService
         /// </summary>
         public Task StartAsync(CancellationToken cancellationToken) => Task.WhenAll(
             PrepareGateKeeperAsync(cancellationToken),
-            CreateGroupIndexAsync(g => g.MemberIds, new CreateIndexOptions { Name = "memberIds" }, cancellationToken),
-            CreateGroupIndexAsync(g => g.Name, new CreateIndexOptions
+            CreateIndexAsync(GroupDaoV1.CollectionName, Builders<GroupDaoV1>.IndexKeys.Ascending(g => g.MemberIds), new CreateIndexOptions { Name = "memberIds" }, cancellationToken),
+            CreateIndexAsync(GroupDaoV1.CollectionName, Builders<GroupDaoV1>.IndexKeys.Ascending(g => g.Name), new CreateIndexOptions
             {
                 Name = "name_unique",
                 Unique = true,
                 // Ignores upper and lower case.
                 Collation = new Collation("en", strength: CollationStrength.Secondary),
-            }, cancellationToken));
+            }, cancellationToken),
+            CreateIndexAsync(RecipeDaoV1.CollectionName, Builders<RecipeDaoV1>.IndexKeys.Ascending(r => r.CreatorId).Ascending(r => r.GroupId).Descending(r => r.Id),
+                new CreateIndexOptions { Name = "creatorId_groupId" }, cancellationToken),
+            CreateIndexAsync(RecipeDaoV1.CollectionName, Builders<RecipeDaoV1>.IndexKeys.Ascending(r => r.GroupId).Descending(r => r.Id),
+                new CreateIndexOptions { Name = "groupId" }, cancellationToken),
+            ReleaseEntriesOfDeletedGroupsAsync(cancellationToken));
 
         private async Task PrepareGateKeeperAsync(CancellationToken cancellationToken)
         {
@@ -91,18 +99,30 @@ namespace TheGateKeeper.Server.InfrastructureService
             }
         }
 
-        private async Task CreateGroupIndexAsync(Expression<Func<GroupDaoV1, object>> field, CreateIndexOptions options, CancellationToken cancellationToken)
+        private async Task CreateIndexAsync<T>(string collection, IndexKeysDefinition<T> keys, CreateIndexOptions options, CancellationToken cancellationToken)
         {
             try
             {
-                var model = new CreateIndexModel<GroupDaoV1>(Builders<GroupDaoV1>.IndexKeys.Ascending(field), options);
-                await _database.GetCollection<GroupDaoV1>(GroupDaoV1.CollectionName)
+                var model = new CreateIndexModel<T>(keys, options);
+                await _database.GetCollection<T>(collection)
                     .Indexes.CreateOneAsync(model, cancellationToken: cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
-                // Groups still work, but slower without memberIds, and two can get the same name without name_unique.
-                _logger.IndexFailed(options.Name, GroupDaoV1.CollectionName, ex);
+                // Everything still works, but slower, and two groups can get the same name without name_unique.
+                _logger.IndexFailed(options.Name, collection, ex);
+            }
+        }
+
+        private async Task ReleaseEntriesOfDeletedGroupsAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                await _groupDeletion.ReleaseEntriesOfDeletedGroupsAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.DeletedGroupsCheckFailed(ex);
             }
         }
 

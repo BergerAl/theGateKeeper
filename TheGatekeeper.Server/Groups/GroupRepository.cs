@@ -24,6 +24,9 @@ namespace TheGateKeeper.Server.Groups
 
         Task<GroupChange> RenameAsync(string groupId, string name, CancellationToken cancellationToken);
 
+        /// <summary>
+        /// Deletes only the group. Use <see cref="Entries.GroupDeletion"/>, which also takes care of its entries.
+        /// </summary>
         /// <returns>False when the group does not exist.</returns>
         Task<bool> DeleteAsync(string groupId, CancellationToken cancellationToken);
 
@@ -37,6 +40,15 @@ namespace TheGateKeeper.Server.Groups
         /// </summary>
         /// <returns>False when the group does not exist.</returns>
         Task<bool> RemoveMemberAsync(string groupId, string userId, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Ends the access of all members for good. Nobody can be added any more.
+        /// </summary>
+        /// <returns>False when the group does not exist.</returns>
+        Task<bool> StartDeletionAsync(string groupId, CancellationToken cancellationToken);
+
+        /// <returns>True when the group is deleted or being deleted.</returns>
+        Task<bool> IsGoneAsync(string groupId, CancellationToken cancellationToken);
     }
 
     internal sealed class GroupRepository(IMongoClient mongoClient, TimeProvider timeProvider) : IGroupRepository
@@ -106,10 +118,6 @@ namespace TheGateKeeper.Server.Groups
                 return false;
             }
 
-            // Steps 7 and 8: make the recipes and places of this group personal here, before the group is deleted.
-            // Empty MemberIds, which ends the access; clear the group id on the entries; delete the group. Up to here a
-            // failure leaves the group in the list, and the admin can delete it again. Then clear the entries once
-            // more, for a save that had passed its membership check before MemberIds was emptied.
             var result = await _collection.DeleteOneAsync(s_filter.Eq(g => g.Id, groupId), cancellationToken).ConfigureAwait(false);
             return result.DeletedCount == 1;
         }
@@ -117,22 +125,34 @@ namespace TheGateKeeper.Server.Groups
         public async Task<GroupChange> AddMemberAsync(string groupId, string userId, CancellationToken cancellationToken)
         {
             // The filter is part of the update, so concurrent adds cannot exceed the limit.
-            var hasRoom = s_filter.Or(
-                s_filter.AnyEq(g => g.MemberIds, userId),
-                s_filter.Exists($"{nameof(GroupDaoV1.MemberIds)}.{MaxMembers - 1}", false));
+            var hasRoom = s_filter.And(
+                s_filter.Ne(g => g.IsBeingDeleted, true),
+                s_filter.Or(
+                    s_filter.AnyEq(g => g.MemberIds, userId),
+                    s_filter.Exists($"{nameof(GroupDaoV1.MemberIds)}.{MaxMembers - 1}", false)));
             if (await UpdateAsync(groupId, hasRoom, s_update.AddToSet(g => g.MemberIds, userId), cancellationToken).ConfigureAwait(false))
             {
                 return GroupChange.Done;
             }
 
-            return IsGroupId(groupId)
-                && await _collection.CountDocumentsAsync(s_filter.Eq(g => g.Id, groupId), cancellationToken: cancellationToken).ConfigureAwait(false) > 0
-                    ? GroupChange.LimitReached
-                    : GroupChange.GroupNotFound;
+            return await IsGoneAsync(groupId, cancellationToken).ConfigureAwait(false)
+                ? GroupChange.GroupNotFound
+                : GroupChange.LimitReached;
         }
 
         public Task<bool> RemoveMemberAsync(string groupId, string userId, CancellationToken cancellationToken) =>
             UpdateAsync(groupId, s_filter.Empty, s_update.Pull(g => g.MemberIds, userId), cancellationToken);
+
+        public Task<bool> StartDeletionAsync(string groupId, CancellationToken cancellationToken) =>
+            UpdateAsync(groupId, s_filter.Empty, s_update.Set(g => g.MemberIds, []).Set(g => g.IsBeingDeleted, true), cancellationToken);
+
+        public async Task<bool> IsGoneAsync(string groupId, CancellationToken cancellationToken) =>
+            !IsGroupId(groupId)
+            || await _collection.CountDocumentsAsync(Existing(groupId), cancellationToken: cancellationToken).ConfigureAwait(false) == 0;
+
+        // Not equal to true also matches groups that were stored without the field.
+        private static FilterDefinition<GroupDaoV1> Existing(string groupId) =>
+            s_filter.And(s_filter.Eq(g => g.Id, groupId), s_filter.Ne(g => g.IsBeingDeleted, true));
 
         /// <summary>
         /// A malformed id is treated like an unknown one. The driver would throw on it.

@@ -354,7 +354,7 @@ public sealed class SecretsInLogTests
         database.GetCollection<TheGateKeeper.Server.Groups.GroupDaoV1>("groups").Returns(_ => throw new MongoException(
             """E11000 duplicate key error collection: gateKeeper.groups index: name_unique dup key: { Name: "Dummy group" }"""));
 
-        await new StartUpService(client, log.Logger<StartUpService>()).StartAsync(default);
+        await new StartUpService(client, StartUpServiceTests.NothingToRelease(), log.Logger<StartUpService>()).StartAsync(default);
 
         var text = log.Text;
         StringAssert.Contains(text, "ac-shard-00-00.***:27017");

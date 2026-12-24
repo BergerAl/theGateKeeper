@@ -1,0 +1,122 @@
+using MongoDB.Bson;
+using MongoDB.Driver;
+
+namespace TheGateKeeper.Server.Entries
+{
+    internal enum EntryChange
+    {
+        Done,
+
+        /// <summary>
+        /// Unknown, malformed or not visible to the caller. The caller must not learn which.
+        /// </summary>
+        NotFound,
+        NotAllowed,
+        Outdated,
+    }
+
+    /// <summary>
+    /// The access rules for recipes and places. Every query and every write uses <see cref="MaySee"/>, as part of the
+    /// database filter, so that nothing can change between the check and the write.
+    /// <list type="bullet">
+    /// <item>A personal entry belongs to its creator alone. The admin gets 404 like everyone else.</item>
+    /// <item>A group entry can be read and changed by the members, and deleted or moved by its creator or the admin.</item>
+    /// <item>A creator who left the group has no access any more: the entry stays in the group.</item>
+    /// <item>An admin outside the group can delete its entries, but neither read nor change them.</item>
+    /// <item>Only the creator can make an entry personal, because it would leave everyone else's sight.</item>
+    /// </list>
+    /// </summary>
+    internal static class EntryAccess
+    {
+        public static bool IsId(string? id) => ObjectId.TryParse(id, out _);
+
+        /// <summary>
+        /// The entries the caller may read and change.
+        /// </summary>
+        public static FilterDefinition<T> MaySee<T>(EntryCaller caller) where T : EntryDaoV1
+        {
+            var filter = Builders<T>.Filter;
+            return filter.Or(
+                filter.And(filter.Eq(e => e.CreatorId, caller.UserId), filter.Eq(e => e.GroupId, null)),
+                filter.In(e => e.GroupId, caller.Groups.Select(g => g.Id)));
+        }
+
+        public static bool MayDeleteAndMove(EntryCaller caller, EntryDaoV1 visibleEntry) =>
+            caller.IsAdmin || visibleEntry.CreatorId == caller.UserId;
+
+        private static FilterDefinition<T> MayDelete<T>(EntryCaller caller) where T : EntryDaoV1
+        {
+            var filter = Builders<T>.Filter;
+            var own = filter.And(MaySee<T>(caller), filter.Eq(e => e.CreatorId, caller.UserId));
+            return caller.IsAdmin ? filter.Or(own, filter.Ne(e => e.GroupId, null)) : own;
+        }
+
+        private static FilterDefinition<T> MayMoveTo<T>(EntryCaller caller, string? groupId) where T : EntryDaoV1
+        {
+            var filter = Builders<T>.Filter;
+            return caller.IsAdmin && groupId is not null
+                ? filter.Empty
+                : filter.Or(filter.Eq(e => e.GroupId, groupId), filter.Eq(e => e.CreatorId, caller.UserId));
+        }
+
+        public static async Task<T?> FindVisibleAsync<T>(this IMongoCollection<T> entries, EntryCaller caller, string id, CancellationToken cancellationToken) where T : EntryDaoV1
+        {
+            return IsId(id)
+                ? await entries.Find(Builders<T>.Filter.And(Builders<T>.Filter.Eq(e => e.Id, id), MaySee<T>(caller)))
+                    .FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false)
+                : null;
+        }
+
+        /// <summary>
+        /// Changes an entry only when it still has the version the change is based on. The group is the one the entry is
+        /// in afterwards; the caller must be a member of it.
+        /// </summary>
+        /// <returns>The entry as stored after the change, or the current one when the change is outdated.</returns>
+        public static async Task<(EntryChange Change, T? Entry)> ChangeAsync<T>(
+            this IMongoCollection<T> entries, EntryCaller caller, string id, long version, string? groupId, UpdateDefinition<T> update, CancellationToken cancellationToken)
+            where T : EntryDaoV1
+        {
+            if (!IsId(id))
+            {
+                return (EntryChange.NotFound, null);
+            }
+
+            var filter = Builders<T>.Filter;
+            var changed = await entries.FindOneAndUpdateAsync(
+                filter.And(filter.Eq(e => e.Id, id), filter.Eq(e => e.Version, version), MaySee<T>(caller), MayMoveTo<T>(caller, groupId)),
+                Builders<T>.Update.Combine(update, Builders<T>.Update.Set(e => e.GroupId, groupId), Builders<T>.Update.Inc(e => e.Version, 1)),
+                new FindOneAndUpdateOptions<T> { ReturnDocument = ReturnDocument.After },
+                cancellationToken).ConfigureAwait(false);
+            if (changed is not null)
+            {
+                return (EntryChange.Done, changed);
+            }
+
+            return await entries.FindVisibleAsync(caller, id, cancellationToken).ConfigureAwait(false) switch
+            {
+                null => (EntryChange.NotFound, null),
+                var current when current.Version != version => (EntryChange.Outdated, current),
+                _ => (EntryChange.NotAllowed, null),
+            };
+        }
+
+        public static async Task<EntryChange> DeleteAsync<T>(this IMongoCollection<T> entries, EntryCaller caller, string id, CancellationToken cancellationToken) where T : EntryDaoV1
+        {
+            if (!IsId(id))
+            {
+                return EntryChange.NotFound;
+            }
+
+            var filter = Builders<T>.Filter;
+            var result = await entries.DeleteOneAsync(filter.And(filter.Eq(e => e.Id, id), MayDelete<T>(caller)), cancellationToken).ConfigureAwait(false);
+            if (result.DeletedCount == 1)
+            {
+                return EntryChange.Done;
+            }
+
+            return await entries.FindVisibleAsync(caller, id, cancellationToken).ConfigureAwait(false) is null
+                ? EntryChange.NotFound
+                : EntryChange.NotAllowed;
+        }
+    }
+}

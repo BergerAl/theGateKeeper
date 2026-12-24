@@ -17,6 +17,11 @@ namespace TheGateKeeper.Server.Groups
         /// Keycloak user ids (the "sub" claim of the token).
         /// </summary>
         public List<string> MemberIds { get; set; } = [];
+
+        /// <summary>
+        /// Set at the start of a deletion. It stays set when the deletion fails, until the admin deletes the group again.
+        /// </summary>
+        public bool IsBeingDeleted { get; set; }
         public DateTime CreatedAt { get; set; }
         public DateTime UpdatedAt { get; set; }
     }

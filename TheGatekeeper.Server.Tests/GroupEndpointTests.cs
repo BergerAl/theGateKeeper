@@ -9,9 +9,11 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using TheGateKeeper.Server.Authorization;
+using TheGateKeeper.Server.Entries;
 using TheGateKeeper.Server.Groups;
 using TheGateKeeper.Server.InfrastructureService;
 using TheGateKeeper.Server.Keycloak;
+using TheGateKeeper.Server.Recipes;
 using TheGatekeeper.Contracts;
 
 namespace TheGatekeeper.Server.Tests;
@@ -447,6 +449,11 @@ public sealed class GroupMembershipTests
 [TestClass]
 public sealed class StartUpServiceTests
 {
+    internal static GroupDeletion NothingToRelease() => Deletion(new InMemoryGroups().Client);
+
+    internal static GroupDeletion Deletion(IMongoClient client) =>
+        new(new GroupRepository(client, TimeProvider.System), [new RecipeRepository(client, TimeProvider.System)], NullLogger<GroupDeletion>.Instance);
+
     [TestMethod]
     public async Task GroupIndexes_AreCreatedAlthoughTheOtherStepsFail()
     {
@@ -458,7 +465,7 @@ public sealed class StartUpServiceTests
         var groups = Substitute.For<IMongoCollection<GroupDaoV1>>();
         database.GetCollection<GroupDaoV1>("groups").Returns(groups);
 
-        await new StartUpService(client, NullLogger<StartUpService>.Instance).StartAsync(default);
+        await new StartUpService(client, NothingToRelease(), NullLogger<StartUpService>.Instance).StartAsync(default);
 
         await groups.Indexes.Received(1).CreateOneAsync(Arg.Is<CreateIndexModel<GroupDaoV1>>(m => m.Options.Name == "memberIds"), Arg.Any<CreateOneIndexOptions>(), Arg.Any<CancellationToken>());
         await groups.Indexes.Received(1).CreateOneAsync(
@@ -474,7 +481,7 @@ public sealed class StartUpServiceTests
         groups.Indexes.CreateOneAsync(Arg.Is<CreateIndexModel<GroupDaoV1>>(m => m.Options.Name == "memberIds"), Arg.Any<CreateOneIndexOptions>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromException<string>(new MongoException("down")));
 
-        await new StartUpService(client, NullLogger<StartUpService>.Instance).StartAsync(default);
+        await new StartUpService(client, NothingToRelease(), NullLogger<StartUpService>.Instance).StartAsync(default);
 
         await groups.Indexes.Received(1).CreateOneAsync(Arg.Is<CreateIndexModel<GroupDaoV1>>(m => m.Options.Name == "name_unique"), Arg.Any<CreateOneIndexOptions>(), Arg.Any<CancellationToken>());
     }
@@ -487,7 +494,7 @@ public sealed class StartUpServiceTests
         client.GetDatabase("gateKeeper").Returns(database);
         database.GetCollection<GroupDaoV1>("groups").Returns(_ => throw new MongoException("down"));
 
-        await new StartUpService(client, NullLogger<StartUpService>.Instance).StartAsync(default);
+        await new StartUpService(client, NothingToRelease(), NullLogger<StartUpService>.Instance).StartAsync(default);
 
         await database.Received(1).CreateCollectionAsync("players", Arg.Any<CreateCollectionOptions>(), Arg.Any<CancellationToken>());
     }

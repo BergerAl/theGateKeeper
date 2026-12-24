@@ -12,10 +12,12 @@ using TheGateKeeper.Server.BackgroundWorker;
 using TheGateKeeper.Server.Configuration;
 using TheGateKeeper.Server.ConnectionManager;
 using TheGateKeeper.Server.Endpoints;
+using TheGateKeeper.Server.Entries;
 using TheGateKeeper.Server.Groups;
 using TheGateKeeper.Server.InfrastructureService;
 using TheGateKeeper.Server.Keycloak;
 using TheGateKeeper.Server.Logging;
+using TheGateKeeper.Server.Recipes;
 using TheGateKeeper.Server.RiotsApiService;
 using TheGateKeeper.Server.UserVotes;
 using TheGateKeeper.Server.VotingService;
@@ -49,6 +51,11 @@ builder.Services.AddSingleton<IConnectionManager, ConnectionManager>();
 builder.Services.AddSingleton<IUserVoteRepository, UserVoteRepository>();
 builder.Services.AddSingleton<IGroupRepository, GroupRepository>();
 builder.Services.AddSingleton<IGroupMembership, GroupMembership>();
+builder.Services.AddSingleton<RecipeRepository>();
+builder.Services.AddSingleton<IRecipeRepository>(sp => sp.GetRequiredService<RecipeRepository>());
+// Every collection whose entries can belong to a group must be registered as IGroupEntries.
+builder.Services.AddSingleton<IGroupEntries>(sp => sp.GetRequiredService<RecipeRepository>());
+builder.Services.AddSingleton<GroupDeletion>();
 builder.Services.AddSingleton<DtoMapper>();
 builder.Services.AddHttpClient();
 builder.Services.AddTransient<RiotApiKeyHandler>();
@@ -163,6 +170,7 @@ endpoints.MapNotificationEndpoints();
 endpoints.MapKeycloakEndpoints();
 endpoints.MapWheelEndpoints();
 endpoints.MapGroupEndpoints();
+endpoints.MapRecipeEndpoints();
 
 app.Run();
 
