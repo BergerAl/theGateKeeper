@@ -1,3 +1,10 @@
+# Every service uses this, so that its log takes at most 50 MB. The limits apply once the container is created again.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   # mongo:
   #   image: mongo:latest
@@ -23,6 +30,7 @@ services:
     ports:
       - "8891:8080"
     restart: unless-stopped
+    logging: *logging
     networks:
       - my-network
 
@@ -41,7 +49,11 @@ services:
       - vapid_private_key
       - vapid_subject
       - keycloak_backend_client_secret
+    environment:
+      # Raise it only for a while, see README "Logs".
+      Serilog__MinimumLevel__Default: ${BACKEND_LOG_LEVEL:-Information}
     restart: unless-stopped
+    logging: *logging
     networks:
       - my-network
 
@@ -50,6 +62,7 @@ services:
     # Set KEYCLOAK_VERSION in .env to the version you run today (see README) and raise it deliberately.
     image: quay.io/keycloak/keycloak:${KEYCLOAK_VERSION:?Set KEYCLOAK_VERSION in .env, see README}
     restart: unless-stopped
+    logging: *logging
     environment:
       KC_DB: postgres
       KC_DB_URL_HOST: keycloak-db
@@ -78,6 +91,7 @@ services:
   keycloak-db:
     image: postgres:15
     restart: unless-stopped
+    logging: *logging
     environment:
       POSTGRES_DB: keycloak
       POSTGRES_USER: keycloak
