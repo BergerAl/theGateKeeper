@@ -391,12 +391,11 @@ class GrafanaTests(ScriptTest):
         for day, reason, environment in (
                 ("2026-12-20", "status 401", {"GRAFANA_STATUS": "401"}),
                 ("2026-12-21", "curl failed with exit code 6", {"GRAFANA_STATUS": "000", "GRAFANA_EXIT": "6"}),
-                ("2026-12-22", None, {"GRAFANA_MODE": "hang", "GRAFANA_TIMEOUT": "1s"})):
+                ("2026-12-22", "no answer in time", {"GRAFANA_MODE": "hang", "GRAFANA_TIMEOUT": "1s"})):
             self.assertEqual(0, self.backup(day, **environment), self.output)
             self.assertIn("result=success stored=yes", self.output)
             self.assertEqual(day, self.days()[-1])
-            if reason:
-                self.assertTrue(self.output.splitlines()[-1].endswith("did not reach Grafana Cloud: " + reason), self.output)
+            self.assertTrue(self.output.splitlines()[-1].endswith("did not reach Grafana Cloud: " + reason), self.output)
         self.assertEqual(1, self.backup("2026-12-23", MONGODUMP_MODE="fail", GRAFANA_STATUS="500"))
 
     def test_broken_secret_is_not_shown(self):

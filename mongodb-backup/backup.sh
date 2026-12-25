@@ -20,6 +20,10 @@ report() {
   trap : HUP INT TERM
   echo "mongodb-backup $1" >&2
   timeout --kill-after=5s "${GRAFANA_TIMEOUT:-60s}" bash mongodb-backup/send-result.sh "mongodb-backup $1" < /dev/null 9>&-
+  # For example when Grafana Cloud asks to wait longer before the next try.
+  case $? in
+    124 | 137) echo "mongodb-backup this result did not reach Grafana Cloud: no answer in time" >&2 ;;
+  esac
 }
 
 fail() {
