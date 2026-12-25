@@ -1,6 +1,7 @@
 #!/bin/bash
 # Nightly MongoDB backup, run on the host as root by mongodb-backup.service. See mongodb-backup/README.md.
-# Every run ends with one line "mongodb-backup result=<success|skipped|failure> stored=<yes|no> ...".
+# Every run ends with one line "mongodb-backup result=<success|skipped|failure> stored=<yes|no> ...", which also goes to
+# Grafana Cloud. Only a problem with that is logged after it.
 # Exit codes: 1 = there is no good backup of today, 2 = there is one, but something else needs attention.
 set -uo pipefail
 umask 077
@@ -13,9 +14,16 @@ container=thegatekeeper-mongodb-backup
 stored=no
 exit_code=1
 
+# The backup is over at this point: whatever happens while sending changes neither its files nor the exit code.
+report() {
+  # Not '', which the programs started here would inherit: the time limit could then not stop them.
+  trap : HUP INT TERM
+  echo "mongodb-backup $1" >&2
+  timeout --kill-after=5s "${GRAFANA_TIMEOUT:-60s}" bash mongodb-backup/send-result.sh "mongodb-backup $1" < /dev/null 9>&-
+}
+
 fail() {
-  trap '' HUP INT TERM
-  echo "mongodb-backup result=failure stored=$stored reason=\"$1\"" >&2
+  report "result=failure stored=$stored reason=\"$1\""
   exit "$exit_code"
 }
 
@@ -86,7 +94,7 @@ if [[ -f $backup_dir/$name ]] && is_valid_archive "$backup_dir/$name"; then
   exit_code=2
   stop_if_shrunken
   delete_old_backups || fail "old backups could not be deleted"
-  echo "mongodb-backup result=skipped stored=no reason=\"the backup of today already exists\" file=$name" >&2
+  report "result=skipped stored=no reason=\"the backup of today already exists\" file=$name"
   exit 0
 fi
 
@@ -114,4 +122,5 @@ sync "$backup_dir" || fail "cannot write $backup_dir to the disk"
 
 stop_if_shrunken
 delete_old_backups || fail "old backups could not be deleted"
-echo "mongodb-backup result=success stored=yes file=$name bytes=$(stat -c %s "$backup_dir/$name")" >&2
+report "result=success stored=yes file=$name bytes=$(stat -c %s "$backup_dir/$name")"
+exit 0

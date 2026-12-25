@@ -51,7 +51,8 @@ backup on the same day, rename or delete the file of that day first.
 
 ## Check the backup
 
-There is no message when a night fails. Look at it by hand from time to time:
+Grafana Cloud can send you an e-mail when a night fails or no backup arrives, see "Results in Grafana Cloud". To look at it
+by hand:
 
 ```bash
 sudo ls -l backups/mongodb                         # the newest file should have the date of today
@@ -70,6 +71,19 @@ mongodb-backup result=failure stored=no reason="the dump did not finish in time 
 
 `stored` says whether this run stored a new backup. If systemd cannot start the script or has to kill it, there
 is no result line. Then systemd itself writes `mongodb-backup.service: Failed with result '...'` to the same log.
+
+### Results in Grafana Cloud
+
+After the result line is in the log, the job sends the same line to Grafana Cloud with `curl`, as service `mongodb-backup`. It
+uses the token of the backend in `secrets/grafana_otlp_auth`; without that file, or with an empty one, nothing is sent. If
+sending fails, the log says `this result did not reach Grafana Cloud`; the backup and the exit code do not change. Nothing has
+to be installed again: the timer uses the files in this folder. Only check that `curl --version` works.
+
+If the script never ran or was killed, nothing is sent. The alert for a missing backup in the
+[main README](../README.md#grafana-cloud) covers this case.
+
+To send a line without waiting for the night, run `sudo systemctl start mongodb-backup`. If the backup of today exists, this
+sends `result=skipped`.
 
 ## When the job fails
 

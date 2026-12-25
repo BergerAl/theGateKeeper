@@ -5,6 +5,7 @@ Run with: python3 -m unittest discover -s mongodb-backup/tests
 """
 
 import gzip
+import json
 import os
 import re
 import shutil
@@ -74,6 +75,16 @@ exit "${MONGORESTORE_EXIT:-0}"
     "mongosh": """#!/bin/bash
 printf '%s\\n' "$@" > "$STUB_LOG/mongosh"
 exit "${MONGOSH_EXIT:-0}"
+""",
+    # Stands in for Grafana Cloud. Keeps its arguments, the file with the secret and the request.
+    "curl": r"""#!/bin/bash
+printf '%s\n' "$@" > "$STUB_LOG/curl"
+env > "$STUB_LOG/curl-environment"
+while (($# > 0)); do [[ $1 == --config ]] && cat "$2" > "$STUB_LOG/curl-config"; shift; done
+cat > "$STUB_LOG/curl-request"
+[[ ${GRAFANA_MODE:-} == hang ]] && exec sleep 60
+printf '%s' "${GRAFANA_STATUS:-200}"
+exit "${GRAFANA_EXIT:-0}"
 """,
     # Only "now" is faked; date arithmetic still goes to the real command.
     "date": r"""#!/bin/bash
@@ -285,6 +296,79 @@ class FailureTests(ScriptTest):
         first.communicate(timeout=30)
         self.assertEqual(0, first.returncode)
         self.assertEqual(1, len(self.days()))
+
+
+class GrafanaTests(ScriptTest):
+    AUTH = "MTIzNDU2NzpkdW1teStUb2tlbi8="
+
+    def sent(self):
+        """The severity and the text of the line in the request."""
+        resource = json.loads(self.log("curl-request"))["resourceLogs"][0]
+        self.assertEqual(
+            {"service.name": "mongodb-backup", "deployment.environment.name": "Production"},
+            {entry["key"]: entry["value"]["stringValue"] for entry in resource["resource"]["attributes"]})
+        record = resource["scopeLogs"][0]["logRecords"][0]
+        return record["severityNumber"], record["severityText"], record["body"]["stringValue"]
+
+    def test_every_result_is_sent_as_it_is_in_the_log(self):
+        self.secret("grafana_otlp_auth", self.AUTH + "\n")
+        for result, stored, severity, environment in (
+                ("failure", "no", (17, "Error"), {"MONGODUMP_MODE": "fail"}),
+                ("success", "yes", (9, "Information"), {}),
+                ("skipped", "no", (9, "Information"), {})):
+            self.backup(**environment)
+            self.assert_result(result, stored)
+            self.assertEqual((*severity, self.output.splitlines()[-1]), self.sent())
+        now = datetime(2026, 12, 23, 2, 30, tzinfo=timezone.utc)
+        self.assertIn(f'"timeUnixNano":"{int(now.timestamp())}000000000"', self.log("curl-request"))
+        self.assertEqual("https://otlp-gateway-prod-eu-west-4.grafana.net/otlp/v1/logs", self.log("curl").splitlines()[-1])
+
+    def test_secret_is_read_however_it_was_copied_and_never_shown(self):
+        for value in (self.AUTH, f"\ufeff{self.AUTH}\r\n", f"Basic {self.AUTH}\n",
+                      f'OTEL_EXPORTER_OTLP_HEADERS="Authorization=Basic%20{self.AUTH}"\n'):
+            self.secret("grafana_otlp_auth", value)
+            self.backup(GRAFANA_STATUS="401")
+            self.assertEqual(f'header = "Authorization: Basic {self.AUTH}"\n', self.log("curl-config"))
+            for text in (self.output, self.log("curl"), self.log("curl-environment"), self.log("curl-request")):
+                self.assertNotIn(self.AUTH, text)
+
+    def test_without_secret_nothing_is_sent(self):
+        for value in (None, "", "\r\n", "Basic \n"):
+            if value is not None:
+                self.secret("grafana_otlp_auth", value)
+            self.backup()
+            self.assertEqual("", self.log("curl"))
+            self.assertIn("result=", self.output.splitlines()[-1])
+
+    def test_failed_sending_changes_nothing_about_the_backup(self):
+        self.secret("grafana_otlp_auth", self.AUTH)
+        for day, reason, environment in (
+                ("2026-12-20", "status 401", {"GRAFANA_STATUS": "401"}),
+                ("2026-12-21", "curl failed with exit code 6", {"GRAFANA_STATUS": "000", "GRAFANA_EXIT": "6"}),
+                ("2026-12-22", None, {"GRAFANA_MODE": "hang", "GRAFANA_TIMEOUT": "1s"})):
+            self.assertEqual(0, self.backup(day, **environment), self.output)
+            self.assertIn("result=success stored=yes", self.output)
+            self.assertEqual(day, self.days()[-1])
+            if reason:
+                self.assertTrue(self.output.splitlines()[-1].endswith("did not reach Grafana Cloud: " + reason), self.output)
+        self.assertEqual(1, self.backup("2026-12-23", MONGODUMP_MODE="fail", GRAFANA_STATUS="500"))
+
+    def test_broken_secret_is_not_shown(self):
+        self.secret("grafana_otlp_auth", 'dummy"broken\n')
+        self.assertEqual(0, self.backup())
+        self.assertIn("grafana_otlp_auth is broken", self.output)
+        self.assertNotIn('dummy"broken', self.output)
+        self.assertEqual("", self.log("curl"))
+
+    def test_address_can_be_changed_for_backend_and_backup_together(self):
+        self.secret("grafana_otlp_auth", self.AUTH)
+        for value, address in (("https://other.invalid/otlp/", "https://other.invalid/otlp/v1/logs"),
+                               ("https://other.invalid/otlp/v1/logs", "https://other.invalid/otlp/v1/logs"),
+                               ("http://other.invalid/otlp", "")):
+            (self.repo / "log" / "curl").unlink(missing_ok=True)
+            (self.repo / ".env").write_text(f"KEYCLOAK_VERSION=26.0.0\nGRAFANA_OTLP_ENDPOINT={value}\n")
+            self.backup()
+            self.assertEqual(address, (self.log("curl").splitlines() or [""])[-1])
 
 
 class RetentionTests(ScriptTest):
