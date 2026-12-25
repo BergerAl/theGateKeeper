@@ -56,7 +56,7 @@ public sealed class RecipeEndpointTests
                 CreatorId = $"id-{creator}",
                 GroupId = groupId,
                 Title = title,
-                SearchText = RecipeInput.ToSearchForm(title),
+                SearchText = EntryText.ToSearchForm(title),
             };
             Recipes.Add(recipe);
             return recipe.Id;
@@ -789,7 +789,7 @@ public sealed class RecipeEndpointTests
     public async Task List_ComesInPagesWithoutGapsOrLongTexts()
     {
         using var setup = new Setup();
-        for (var i = 0; i < 2 * RecipeRepository.PageSize; i++)
+        for (var i = 0; i < 2 * EntrySearch.PageSize; i++)
         {
             setup.Add("alice", i % 2 == 0 ? setup.Family : null, $"Recipe {i}");
         }
@@ -821,7 +821,7 @@ public sealed class RecipeEndpointTests
     public async Task Create_AboveTheLimitPerCreator_Returns409()
     {
         using var setup = new Setup();
-        for (var i = 0; i < RecipeRepository.MaxPerCreator; i++)
+        for (var i = 0; i < EntryAccess.MaxPerCreator; i++)
         {
             setup.Add("alice", i % 2 == 0 ? setup.Family : null);
         }

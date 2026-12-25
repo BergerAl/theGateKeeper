@@ -1,13 +1,12 @@
-using System.Text;
-using System.Text.RegularExpressions;
 using TheGatekeeper.Contracts;
+using static TheGateKeeper.Server.Entries.EntryText;
 
 namespace TheGateKeeper.Server.Recipes
 {
     /// <summary>
     /// Checks and cleans what a user typed. The form in the frontend uses the same limits.
     /// </summary>
-    internal static partial class RecipeInput
+    internal static class RecipeInput
     {
         public const int MaxTitleLength = 120;
         public const int MaxServings = 100;
@@ -18,11 +17,6 @@ namespace TheGateKeeper.Server.Recipes
         public const int MaxIngredientLength = 100;
         public const int MaxSteps = 50;
         public const int MaxStepLength = 1000;
-        public const int MaxNotesLength = 5000;
-        public const int MaxTags = 10;
-        public const int MaxTagLength = 30;
-        public const int MaxLinkLength = 2000;
-        public const int MaxSearchLength = 100;
 
         /// <summary>
         /// Copies the content into a new recipe. Rows of the form that were left empty are dropped.
@@ -38,7 +32,7 @@ namespace TheGateKeeper.Server.Recipes
                 CookingMinutes = input.CookingMinutes,
                 Notes = ManyLines(input.Notes),
             };
-            if (recipe.Title.Length > MaxTitleLength || !recipe.Title.EnumerateRunes().Any(IsVisible))
+            if (!IsName(recipe.Title, MaxTitleLength))
             {
                 return $"The title must have 1 to {MaxTitleLength} characters.";
             }
@@ -76,11 +70,11 @@ namespace TheGateKeeper.Server.Recipes
                 return $"Each step can have at most {MaxStepLength} characters.";
             }
 
-            recipe.Tags = (input.Tags ?? []).Select(ToTag).Where(t => t.Length > 0).Distinct(StringComparer.Ordinal).ToList();
-            if (recipe.Tags.Any(t => t.Length > MaxTagLength))
+            if (TryReadTags(input.Tags, out var tags) is { } problem)
             {
-                return $"Each tag can have at most {MaxTagLength} characters.";
+                return problem;
             }
+            recipe.Tags = tags;
 
             if (!string.IsNullOrWhiteSpace(input.SourceLink))
             {
@@ -94,64 +88,5 @@ namespace TheGateKeeper.Server.Recipes
             recipe.SearchText = ToSearchForm(string.Join(' ', [recipe.Title, .. recipe.Tags, .. recipe.Ingredients.Select(i => i.Name)]));
             return null;
         }
-
-        /// <summary>
-        /// Returns the address as it was understood here, so that the browser cannot understand it differently. Browsers
-        /// read a name with a number at the end as an IP address, and refuse one such as 192.168.1.300.
-        /// </summary>
-        public static bool TryReadLink(string input, out string link)
-        {
-            link = "";
-            var text = input.Trim();
-            if (text.Length > MaxLinkLength
-                || text.Any(c => char.IsControl(c) || char.IsWhiteSpace(c) || IsDirectionMark(c) || c == '\\')
-                || !text.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
-                || !Uri.TryCreate(text, UriKind.Absolute, out var uri)
-                || uri.Scheme != Uri.UriSchemeHttps
-                || uri.Host.Length == 0
-                || (uri.HostNameType == UriHostNameType.Dns && uri.Host.TrimEnd('.').Split('.')[^1] is [>= '0' and <= '9', ..])
-                || text["https://".Length..].Split('/', '?', '#')[0].Contains('@'))
-            {
-                return false;
-            }
-
-            link = uri.AbsoluteUri;
-            return link.Length <= MaxLinkLength;
-        }
-
-        /// <summary>
-        /// Tags are lower case, so that "Vegan" and "vegan" are the same one.
-        /// </summary>
-        public static string ToTag(string? text) => ToSearchForm(text);
-
-        /// <summary>
-        /// Lower case on one line, without marks that only allow a line break. The frontend sends letters with accents as
-        /// one character (NFC). This cannot be done here: the Docker image has no ICU, where Normalize does nothing.
-        /// Text from another client in another form is stored safely, but only found when searched in the same form.
-        /// </summary>
-        public static string ToSearchForm(string? text) =>
-            OneLine(string.Concat((text ?? "").Where(c => c is not ('\u00AD' or '\u200B' or '\u2060' or '\uFEFF')))).ToLowerInvariant();
-
-        private static string OneLine(string? text) => Spaces().Replace(Clean(text), " ").Trim();
-
-        private static string ManyLines(string? text) => Clean(text).Trim();
-
-        /// <summary>
-        /// Text pasted from a web page often holds invisible characters, so they are removed instead of refused.
-        /// </summary>
-        private static string Clean(string? text) => string.IsNullOrEmpty(text)
-            ? ""
-            : string.Concat(text.ReplaceLineEndings("\n").Replace('\t', ' ').Where(c => c == '\n' || !(char.IsControl(c) || IsDirectionMark(c))));
-
-        /// <summary>
-        /// Characters that make text around them read in the other direction.
-        /// </summary>
-        private static bool IsDirectionMark(char c) => c is (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069');
-
-        private static bool IsVisible(Rune rune) =>
-            Rune.IsLetterOrDigit(rune) || Rune.IsNumber(rune) || Rune.IsPunctuation(rune) || Rune.IsSymbol(rune);
-
-        [GeneratedRegex(@"\s+")]
-        private static partial Regex Spaces();
     }
 }

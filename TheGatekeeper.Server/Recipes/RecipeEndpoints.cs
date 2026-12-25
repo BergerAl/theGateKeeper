@@ -1,10 +1,10 @@
 using Microsoft.AspNetCore.Mvc;
 using System.Security.Claims;
 using TheGatekeeper.Contracts;
-using TheGateKeeper.Server.Authorization;
 using TheGateKeeper.Server.Entries;
 using TheGateKeeper.Server.Groups;
 using TheGateKeeper.Server.Logging;
+using static TheGateKeeper.Server.Entries.EntryEndpoints;
 
 namespace TheGateKeeper.Server.Recipes
 {
@@ -13,19 +13,9 @@ namespace TheGateKeeper.Server.Recipes
     /// </summary>
     public static class RecipeEndpoints
     {
-        /// <summary>
-        /// Far above the largest valid recipe, also when every character takes several bytes.
-        /// </summary>
-        private const int MaxBodyBytes = 1024 * 1024;
-
         public static IEndpointRouteBuilder MapRecipeEndpoints(this IEndpointRouteBuilder endpoints)
         {
-            var group = endpoints.MapGroup("api/recipes")
-                .WithTags("Recipes")
-                .RequireAuthorization()
-                .RequireRateLimiting(UserRateLimit.PolicyName)
-                .WithMetadata(new RequestSizeLimitAttribute(MaxBodyBytes))
-                .AddEndpointFilter(HideErrorsAsync);
+            var group = endpoints.MapEntryGroup("api/recipes", "Recipes", "recipeId", Log.RecipeRequestFailed);
 
             group.MapGet("", SearchAsync)
                 .WithName("GetRecipes")
@@ -60,16 +50,16 @@ namespace TheGateKeeper.Server.Recipes
             string? search, bool? personal, string? groupId, string? tag, bool? favourite, string? before,
             ClaimsPrincipal user, IGroupMembership membership, IRecipeRepository repository, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
         {
-            if (search?.Length > RecipeInput.MaxSearchLength || tag?.Length > RecipeInput.MaxSearchLength)
+            if (SearchTooLong(search, tag) is { } problem)
             {
-                return BadRequest($"The search can have at most {RecipeInput.MaxSearchLength} characters.");
+                return problem;
             }
             if (await EntryCaller.ReadAsync(user, membership, cancellationToken).ConfigureAwait(false) is not { } caller)
             {
                 return TokenWithoutUserId(loggerFactory);
             }
 
-            var query = new RecipeQuery(search, personal == true, groupId, tag, favourite == true, before);
+            var query = new RecipeQuery(new EntryQuery(search, personal == true, groupId, tag, before), favourite == true);
             var (recipes, hasMore) = await repository.SearchAsync(caller, query, cancellationToken).ConfigureAwait(false);
             return Results.Ok(new RecipePageDtoV1
             {
@@ -126,7 +116,7 @@ namespace TheGateKeeper.Server.Recipes
             var recipe = await repository.CreateAsync(caller, content, target, cancellationToken).ConfigureAwait(false);
             if (recipe is null)
             {
-                return Results.Conflict(new { message = $"You can add at most {RecipeRepository.MaxPerCreator} recipes." });
+                return TooMany("recipes");
             }
             return Results.Created($"/api/recipes/{recipe.Id}", ToDto(caller, recipe));
         }
@@ -237,50 +227,9 @@ namespace TheGateKeeper.Server.Recipes
             UpdatedAt = recipe.UpdatedAt,
         };
 
-        private static string? GroupNameOf(EntryCaller caller, RecipeDaoV1 recipe) =>
-            recipe.GroupId is null ? null : caller.Groups.FirstOrDefault(g => g.Id == recipe.GroupId)?.Name;
-
-        private static IResult BadRequest(string message) => Results.BadRequest(new { message });
-
-        private static IResult Forbidden(string message) => Results.Json(new { message }, statusCode: StatusCodes.Status403Forbidden);
-
-        /// <summary>
-        /// The same for an unknown group and one the caller is not in.
-        /// </summary>
-        private static IResult NotInGroup() => Forbidden("You are not a member of this group.");
-
         private static IResult RecipeNotFound() => Results.NotFound(new { message = "This recipe does not exist." });
 
         private static IResult Outdated(EntryCaller caller, RecipeDaoV1 current) =>
             Results.Conflict(new RecipeConflictDtoV1 { Message = "There is a newer version of this recipe.", Current = ToDto(caller, current) });
-
-        private static IResult TokenWithoutUserId(ILoggerFactory loggerFactory)
-        {
-            CreateLogger(loggerFactory).TokenWithoutUserId();
-            return Results.Unauthorized();
-        }
-
-        /// <summary>
-        /// Logs an unexpected error and answers with a general message.
-        /// </summary>
-        private static async ValueTask<object?> HideErrorsAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
-        {
-            var http = context.HttpContext;
-            try
-            {
-                return await next(context).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (!http.RequestAborted.IsCancellationRequested)
-            {
-                // Anything else in the address could be a text a user typed.
-                var recipeId = http.Request.RouteValues["recipeId"] as string is { } id && EntryAccess.IsId(id) ? id : "";
-                CreateLogger(http.RequestServices.GetRequiredService<ILoggerFactory>())
-                    .RecipeRequestFailed(KeycloakClaims.GetSubject(http.User) ?? "", recipeId, ex);
-                return Results.Problem("The request failed. Please try again later.");
-            }
-        }
-
-        private static ILogger CreateLogger(ILoggerFactory loggerFactory) =>
-            loggerFactory.CreateLogger(typeof(RecipeEndpoints).FullName!);
     }
 }

@@ -14,15 +14,8 @@ namespace TheGateKeeper.Server.Recipes
         public int? CookingMinutes { get; set; }
         public List<IngredientDaoV1> Ingredients { get; set; } = [];
         public List<string> Steps { get; set; } = [];
-        public string Notes { get; set; } = "";
-        public List<string> Tags { get; set; } = [];
         public string? SourceLink { get; set; }
         public bool Favourite { get; set; }
-
-        /// <summary>
-        /// Title, tags and ingredient names in the form the search compares (see <see cref="RecipeInput.ToSearchForm"/>).
-        /// </summary>
-        public string SearchText { get; set; } = "";
     }
 
     [BsonIgnoreExtraElements]

@@ -28,6 +28,8 @@ namespace TheGateKeeper.Server.Entries
     /// </summary>
     internal static class EntryAccess
     {
+        public const int MaxPerCreator = 1000;
+
         public static bool IsId(string? id) => ObjectId.TryParse(id, out _);
 
         /// <summary>
@@ -70,11 +72,21 @@ namespace TheGateKeeper.Server.Entries
         /// <summary>
         /// Stores a new entry of the caller.
         /// </summary>
-        /// <returns>The entry as stored. It is personal when the group was deleted during the save.</returns>
-        public static async Task<T> InsertAsync<T>(
+        /// <returns>
+        /// The entry as stored. It is personal when the group was deleted during the save. Null when the caller has
+        /// reached <see cref="MaxPerCreator"/>.
+        /// </returns>
+        public static async Task<T?> InsertAsync<T>(
             this IMongoCollection<T> entries, EntryCaller caller, T entry, EntryTarget target, GroupDeletion groupDeletion, DateTime now, CancellationToken cancellationToken)
             where T : EntryDaoV1
         {
+            // Creates at the same moment can exceed the limit by a few, which does no harm.
+            var count = await entries.CountDocumentsAsync(Builders<T>.Filter.Eq(e => e.CreatorId, caller.UserId), cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (count >= MaxPerCreator)
+            {
+                return null;
+            }
+
             entry.Id = ObjectId.GenerateNewId().ToString();
             entry.CreatorId = caller.UserId;
             entry.GroupId = target.GroupId;
@@ -119,6 +131,27 @@ namespace TheGateKeeper.Server.Entries
                 var current when current.Version != version => (EntryChange.Outdated, current),
                 _ => (EntryChange.NotAllowed, null),
             };
+        }
+
+        /// <summary>
+        /// Sets something that counts for the whole group, so every member can do it. It keeps the version, so that a
+        /// change somebody is typing can still be saved.
+        /// </summary>
+        /// <param name="condition">What the entry must match in addition.</param>
+        /// <returns>False when the caller cannot see the entry, or when it does not match.</returns>
+        public static async Task<bool> SetAsync<T>(
+            this IMongoCollection<T> entries, EntryCaller caller, string id, UpdateDefinition<T> update, CancellationToken cancellationToken, FilterDefinition<T>? condition = null)
+            where T : EntryDaoV1
+        {
+            if (!IsId(id))
+            {
+                return false;
+            }
+
+            var filter = Builders<T>.Filter;
+            var result = await entries.UpdateOneAsync(
+                filter.And(filter.Eq(e => e.Id, id), MaySee<T>(caller), condition ?? filter.Empty), update, cancellationToken: cancellationToken).ConfigureAwait(false);
+            return result.MatchedCount == 1;
         }
 
         /// <summary>
