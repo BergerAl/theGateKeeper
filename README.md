@@ -140,6 +140,8 @@ the lines for 14 days (as of December 2026).
 
 1. In Grafana Cloud open your stack, find the card *OpenTelemetry* and click *Configure*. Create a token there. The page then shows
    `OTEL_EXPORTER_OTLP_HEADERS` with `Authorization=Basic ` and a long value. Copy the part after `Basic `.
+   Then check the token in the Grafana Cloud Portal under *Security* → *Access Policies*: its policy needs the scope `logs:write`, and
+   the token shows when it expires. Note that date, because after it nothing arrives any more (rule 2 below then reports it).
 2. Put it into `secrets/grafana_otlp_auth`, with an editor, so that it does not end up in the history of your shell.
    **The file must exist, also if you do not use Grafana Cloud: then leave it empty.** Without it the backend container does not
    start.
@@ -162,34 +164,40 @@ the lines for 14 days (as of December 2026).
 
 #### Alerts
 
-First a contact point: *Alerts & IRM* → *Alerting* → *Contact points* → add one, integration *Email*, your address, *Test*, save.
+First a contact point: *Alerts & IRM* → *Alerting* → *Notification configuration* → *Contact points* → add one, integration *Email*, your address, *Test*, save.
 The test e-mail must arrive.
 
 Then two rules under *Alert rules* → *New alert rule*. Settings for both: the data source from above, *Code*, query option
 *Type* `Instant`, condition *is above* `0`, a folder `GateKeeper`, an evaluation group that runs every 5 minutes, pending period
-`0s` (none), *No data* → *Normal*, your contact point.
+`0s` (none), *No data* → *Normal*, *Error* → *Keep Last State* (a short problem inside Grafana then sends no e-mail), your contact
+point.
 
 **Rule 1, `GateKeeper error`:** one error is enough. It looks back 70 minutes, because the same error of a background worker is
-logged only once per hour. So it stays active while the problem lasts, and ends about 70 minutes after the last error.
+logged only once per hour. So it stays active while the problem lasts, and ends about 70 minutes after the last error. While it is
+active, a second, different error sends no new e-mail: look at all errors of the last hours in *Explore*, not only at the first.
 
 ```logql
-sum(count_over_time({service_name=~"the-gate-keeper|mongodb-backup", deployment_environment_name="Production"} | severity_text=~"Error|Fatal" !~ `^(Fetching the .* failed|Riot .* lookup failed) with status 40[13]|Riot API returned status code 40[13]` [70m]))
+sum(count_over_time({service_name=~"the-gate-keeper|mongodb-backup"} | deployment_environment_name="Production" | severity_text=~"Error|Fatal" !~ `^(Fetching the .* failed|Riot .* lookup failed) with status 40[13]|Riot API returned status code 40[13]` [70m]))
 ```
 
 The part after `!~` leaves out the messages about an expired Riot key. Remove it if you want to be told about that as well.
 
-**Rule 2, `GateKeeper backup missing`:** no good backup for more than a day. Create it after the first backup line has arrived
+**Rule 2, `GateKeeper backup missing`:** no backup was stored for more than a day. Create it after the first backup line has arrived
 (`{service_name="mongodb-backup"}`). It also reports when the Raspberry Pi is off or the token has expired.
 
 ```logql
-absent_over_time({service_name="mongodb-backup", deployment_environment_name="Production"} |~ `result=(success|skipped) ` [26h])
+absent_over_time({service_name="mongodb-backup"} | deployment_environment_name="Production" |~ `result=(success|skipped) |stored=yes` [26h])
 ```
 
-`skipped` counts, because it means that a good backup of the day already exists.
+`skipped` counts, because it means that a good backup of the day already exists. So does `stored=yes` with `result=failure`: that
+backup exists, and rule 1 reports what is wrong with it.
+
+Check rule 2 in *Explore* with *Type* `Instant`: after the first backup line the query must show nothing. With `xyz` instead of
+everything between the two backticks it must show `1`.
 
 The names of the labels follow the
 [Grafana documentation](https://grafana.com/docs/loki/latest/get-started/labels/modify-default-labels/), which turns `service.name` into
-`service_name`. If a query finds nothing, open a line in *Explore* and compare its labels and fields. Menus in Grafana Cloud can
+`service_name`. The environment stands behind the braces, because it is found there both as a label and as a field of the line. If a query finds nothing, open a line in *Explore* and compare its labels and fields. Menus in Grafana Cloud can
 have slightly different names.
 
 #### Try it
@@ -222,6 +230,8 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d the-gate-k
 - `A problem logged before did not occur again in a whole round`: good news.
 - `Application is shutting down...` and `... is shutting down` when the container is replaced or stopped. If it is stopped while it is still
   starting, `Hosting failed to start` can follow.
+
+`Grafana Cloud refused ... lines` is not normal: these lines are only in the Docker log.
 
 After an outage of Grafana Cloud or the internet connection, the lines of the outage can be missing there. The backend keeps at most
 about 2000 lines and gives up on them after about ten minutes. The Docker log has them.

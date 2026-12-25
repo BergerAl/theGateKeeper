@@ -7,12 +7,19 @@ export LC_ALL=C
 
 fail() { echo "SEARCH INCOMPLETE: $1" >&2; exit 2; }
 
+# Reads the same forms as GrafanaConfig.cs: UTF-8 or UTF-16, wrapped, with quotes or the text up to "Basic ".
+# The same lines are in mongodb-backup/send-result.sh.
+grafana_value() {
+  tr '\t\r\n' '   ' < "$1" | tr -cd ' -~' \
+    | sed -E 's/%20/ /g; s/%2B/+/Ig; s/%2F/\//Ig; s/%3D/=/Ig; s/.*\bbasic +//I; s/ //g; s/^["'\'']+|["'\'']+$//g'
+}
+
 # The value without BOM, CR and surrounding spaces. Of the two addresses only the secret part: the token and the host.
 value_of() {
   local part=
+  [[ $1 == */grafana_otlp_auth ]] && { grafana_value "$1"; return; }
   [[ $1 == */discordWebhook ]] && part='s#/*$##; s#.*/##'
   [[ $1 == */mongoDbConnectionString ]] && part='s#[/?].*##'
-  [[ $1 == */grafana_otlp_auth ]] && part='s/.*Basic\(%20\|[[:space:]]\)*//; s/"$//; /^$/d'
   sed $'1s/^\xEF\xBB\xBF//; s/^[[:space:]]*//; s/[[:space:]]*$//; /^$/d; '"$part" "$1"
 }
 
@@ -50,7 +57,8 @@ for file in secrets/*; do
     [[ $file == */discordWebhook || $file == */vapid_* || $file == */grafana_otlp_auth ]] || fail "$file is empty"
   fi
 done
-if grafana_token | grep --count . > /dev/null; then
+if [[ -n $(value_of secrets/grafana_otlp_auth 2> /dev/null) ]]; then
+  [[ -n $(grafana_token) ]] || fail "secrets/grafana_otlp_auth is broken, so its token cannot be searched"
   search "the token in grafana_otlp_auth" --fixed-strings grafana_token
 fi
 search "a login token" --extended-regexp echo 'eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]'

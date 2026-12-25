@@ -1,9 +1,16 @@
 using Microsoft.Extensions.Configuration;
+using MongoDB.Bson;
+using MongoDB.Bson.Serialization;
+using MongoDB.Driver;
+using MongoDB.Driver.Core.Clusters;
+using MongoDB.Driver.Core.Connections;
+using MongoDB.Driver.Core.Servers;
 using Serilog.Core;
 using Serilog.Events;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
+using System.Reflection;
 using System.Text;
 using TheGateKeeper.Server.Configuration;
 using TheGateKeeper.Server.Logging;
@@ -40,6 +47,11 @@ internal sealed class GrafanaLog : HttpMessageHandler, ILogEventSink
     public string Console => string.Join('\n', _console.Select(e => $"[{e.Level}] {e.RenderMessage().Replace("\"", "", StringComparison.Ordinal)} {e.Exception}"));
 
     /// <summary>
+    /// The body of every answer.
+    /// </summary>
+    public byte[] Answer { get; init; } = [];
+
+    /// <summary>
     /// The texts in the binary requests are readable.
     /// </summary>
     public string Sent => string.Join('\n', _requests);
@@ -66,7 +78,7 @@ internal sealed class GrafanaLog : HttpMessageHandler, ILogEventSink
         Assert.AreEqual($"{Endpoint}/v1/logs", request.RequestUri?.AbsoluteUri);
         Assert.AreEqual($"Basic {Secret}", request.Headers.Authorization?.ToString());
         _requests.Enqueue(Encoding.UTF8.GetString(await request.Content!.ReadAsByteArrayAsync(cancellationToken)));
-        return new HttpResponseMessage(await _answer(cancellationToken));
+        return new HttpResponseMessage(await _answer(cancellationToken)) { Content = new ByteArrayContent(Answer) };
     }
 }
 
@@ -239,6 +251,25 @@ public sealed class GrafanaSinkTests
     }
 
     [TestMethod]
+    [DataRow(new byte[] { 0x0A, 0x05, 0x08, 0x03, 0x12, 0x01, 0x78 }, true, DisplayName = "3 lines refused")]
+    [DataRow(new byte[] { 0x0A, 0x03, 0x12, 0x01, 0x78 }, false, DisplayName = "only a hint")]
+    [DataRow(new byte[] { 0x0A, 0x00 }, false, DisplayName = "empty")]
+    [DataRow(new byte[] { 0x7B, 0x7D }, false, DisplayName = "not protobuf")]
+    public void RefusedLines_AreReportedOnce(byte[] answer, bool isReported)
+    {
+        var log = new GrafanaLog { Answer = answer };
+        for (var i = 0; i < 1000; i++)
+        {
+            log.Logger.Information("line");
+        }
+        log.Logger.Dispose();
+
+        Assert.IsGreaterThan(1, log.RequestCount);
+        Assert.AreEqual(isReported ? 1 : 0, log.Console.Split("refused 3 lines").Length - 1, "reports");
+        Assert.IsFalse(log.Console.Contains("do not reach", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
     public void SilentServer_BlocksNeitherTheAppNorItsEnd()
     {
         var log = new GrafanaLog(async cancellationToken =>
@@ -278,5 +309,64 @@ public sealed class GrafanaSinkTests
         log.Logger.Dispose();
 
         Assert.IsLessThan(2 * GrafanaSink.QueueLimit, log.Sent.Split("Number").Length);
+    }
+}
+
+[TestClass]
+public sealed class MongoErrorTests
+{
+    private static readonly ConnectionId s_connection = new(new ServerId(new ClusterId(), new DnsEndPoint("localhost", 1)));
+
+    [TestMethod]
+    public void StoredValues_AreHiddenAndTheCodeStays()
+    {
+        const string message = "Cannot apply $inc to a value of non-numeric type. {_id: ObjectId('65') } has the field 'count' {Username: \"dummyName\"}";
+        var details = new BsonDocument("Username", "dummyName");
+        var writeError = (WriteError)typeof(WriteError).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic)[0]
+            .Invoke([ServerErrorCategory.Uncategorized, 14, message, details]);
+        var log = new GrafanaLog();
+        log.Logger.Error(new MongoWriteException(s_connection, writeError, null, null), "write");
+        log.Logger.Error(new InvalidOperationException("outer", new MongoCommandException(s_connection, $"Command update failed: {message}\ndummyName.", [], new BsonDocument("code", 15))), "command");
+        log.Logger.Error(new AggregateException(Thrown(() => BsonSerializer.Deserialize<Document>("{ _id: 'dummyName' }"))), "read");
+        log.Logger.Dispose();
+
+        foreach (var text in new[] { log.Console, log.Sent })
+        {
+            Assert.IsFalse(text.Contains("dummyName", StringComparison.Ordinal), text);
+            foreach (var part in new[] { "Code : 14", "(code 15)", "Cannot apply $inc to a value of non-numeric type. ***", "MongoWriteException", "MongoCommandException", "deserializing the Id property", "   at MongoDB.Bson.ObjectId.Parse" })
+            {
+                StringAssert.Contains(text, part);
+            }
+        }
+    }
+
+    [TestMethod]
+    public void OtherErrors_KeepTheirQuotedText()
+    {
+        var log = new GrafanaLog();
+        log.Logger.Error(new TimeoutException("selecting a server. { State : \"Disconnected\" }"), "time");
+        log.Logger.Error(new InvalidOperationException("the option 'BaseUrl' is missing"), "option");
+        log.Logger.Dispose();
+
+        StringAssert.Contains(log.Sent, "{ State : \"Disconnected\" }");
+        StringAssert.Contains(log.Sent, "the option 'BaseUrl' is missing");
+    }
+
+    private static Exception Thrown(Action action)
+    {
+        try
+        {
+            action();
+        }
+        catch (Exception ex)
+        {
+            return ex;
+        }
+        throw new InvalidOperationException("nothing was thrown");
+    }
+
+    private sealed class Document
+    {
+        public ObjectId Id { get; set; }
     }
 }

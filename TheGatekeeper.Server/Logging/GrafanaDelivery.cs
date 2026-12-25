@@ -1,3 +1,5 @@
+using Google.Protobuf;
+
 namespace TheGateKeeper.Server.Logging
 {
     /// <summary>
@@ -20,6 +22,7 @@ namespace TheGateKeeper.Server.Logging
         private readonly Lock _lock = new();
         private readonly CancellationTokenSource _stopping = new();
         private bool _isFailing;
+        private bool _isRefusalReported;
         private long? _reportedAt;
 
         public static HttpMessageHandler CreateHandler() => new SocketsHttpHandler
@@ -60,6 +63,7 @@ namespace TheGateKeeper.Server.Logging
             if (response.IsSuccessStatusCode)
             {
                 ReportSuccess();
+                ReportRefusedLines(await response.Content.ReadAsByteArrayAsync(limit.Token).ConfigureAwait(false));
             }
             else
             {
@@ -80,6 +84,44 @@ namespace TheGateKeeper.Server.Logging
                 _reportedAt = timeProvider.GetTimestamp();
             }
             console.Warning("Logs do not reach Grafana Cloud: {Reason}. The app keeps running and tries again", reason);
+        }
+
+        /// <summary>
+        /// Grafana can accept a request and still refuse some of its lines, for example because they are too old or too long.
+        /// </summary>
+        private void ReportRefusedLines(byte[] answer)
+        {
+            var count = RefusedLines(answer);
+            lock (_lock)
+            {
+                if (count == 0 || _isRefusalReported)
+                {
+                    return;
+                }
+                _isRefusalReported = true;
+            }
+            console.Warning("Grafana Cloud refused {Count} lines. This is reported only once", count);
+        }
+
+        /// <summary>
+        /// Reads partial_success.rejected_log_records, field 1 in field 1 of the answer.
+        /// </summary>
+        private static long RefusedLines(byte[] answer)
+        {
+            try
+            {
+                var outer = new CodedInputStream(answer);
+                if (outer.ReadTag() != WireFormat.MakeTag(1, WireFormat.WireType.LengthDelimited))
+                {
+                    return 0;
+                }
+                var partialSuccess = outer.ReadBytes().CreateCodedInput();
+                return partialSuccess.ReadTag() == WireFormat.MakeTag(1, WireFormat.WireType.Varint) ? partialSuccess.ReadInt64() : 0;
+            }
+            catch (InvalidProtocolBufferException)
+            {
+                return 0;
+            }
         }
 
         private void ReportSuccess()

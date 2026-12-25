@@ -19,7 +19,7 @@ namespace TheGateKeeper.Server.Logging
         /// <summary>
         /// Grafana refuses a log line with more than 64 KB of properties, and with it all lines sent together.
         /// </summary>
-        internal const int MaxTextLength = 16_000;
+        internal const int MaxTextLength = 8000;
 
         /// <summary>
         /// Together with the retry time this limits the memory a long outage takes.
