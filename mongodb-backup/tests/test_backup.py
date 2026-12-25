@@ -13,9 +13,11 @@ import signal
 import stat
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from datetime import date, datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[1]
@@ -332,6 +334,50 @@ class GrafanaTests(ScriptTest):
             for text in (self.output, self.log("curl"), self.log("curl-environment"), self.log("curl-request")):
                 self.assertNotIn(self.AUTH, text)
 
+    def test_secret_has_the_same_forms_as_in_the_backend(self):
+        encoded = self.AUTH.replace("+", "%2B").replace("/", "%2F").replace("=", "%3D")
+        for value in (f"\ufeff  basic {self.AUTH}\r\n", f"Basic {self.AUTH[:9]}\r\n{self.AUTH[9:]}\r\n", f'"Basic%20{encoded}"'):
+            for encoding in ("utf-8", "utf-16"):
+                (self.repo / "secrets" / "grafana_otlp_auth").write_bytes(value.encode(encoding))
+                self.backup()
+                self.assertEqual(f'header = "Authorization: Basic {self.AUTH}"\n', self.log("curl-config"), (value, encoding))
+
+    def test_real_curl_tries_again_and_reports_the_last_status(self):
+        self.secret("grafana_otlp_auth", self.AUTH)
+        (self.repo / "bin" / "curl").unlink()
+        answers = []
+        received = []
+
+        class GrafanaCloud(BaseHTTPRequestHandler):
+            def do_POST(self):
+                received.append((self.path, self.headers["Authorization"], self.rfile.read(int(self.headers["Content-Length"]))))
+                body = b'{"message":"dummy answer 200"}'
+                self.send_response(answers.pop(0))
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *arguments):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), GrafanaCloud)
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        address = f"http://127.0.0.1:{server.server_port}/otlp"
+        for statuses, problem in (([200], None), ([429, 503, 200], None), ([503, 503, 503], "status 503"), ([401], "status 401")):
+            answers[:] = statuses
+            received.clear()
+            self.assertEqual(0, self.backup(GRAFANA_OTLP_ENDPOINT=address, no_proxy="*"))
+            self.assertEqual(len(statuses), len(received), self.output)
+            self.assertEqual({("/otlp/v1/logs", f"Basic {self.AUTH}")}, {request[:2] for request in received})
+            self.assertEqual(1, len({request[2] for request in received}))
+            if problem:
+                self.assertTrue(self.output.splitlines()[-1].endswith("did not reach Grafana Cloud: " + problem), self.output)
+            else:
+                self.assertIn("result=", self.output.splitlines()[-1])
+            self.assertNotIn("dummy answer", self.output)
+
     def test_without_secret_nothing_is_sent(self):
         for value in (None, "", "\r\n", "Basic \n"):
             if value is not None:
@@ -364,6 +410,8 @@ class GrafanaTests(ScriptTest):
         self.secret("grafana_otlp_auth", self.AUTH)
         for value, address in (("https://other.invalid/otlp/", "https://other.invalid/otlp/v1/logs"),
                                ("https://other.invalid/otlp/v1/logs", "https://other.invalid/otlp/v1/logs"),
+                               ('"https://other.invalid/otlp"\r', "https://other.invalid/otlp/v1/logs"),
+                               ("'https://other.invalid/otlp' # EU  ", "https://other.invalid/otlp/v1/logs"),
                                ("http://other.invalid/otlp", "")):
             (self.repo / "log" / "curl").unlink(missing_ok=True)
             (self.repo / ".env").write_text(f"KEYCLOAK_VERSION=26.0.0\nGRAFANA_OTLP_ENDPOINT={value}\n")
