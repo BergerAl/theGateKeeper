@@ -6,6 +6,7 @@ using MongoDB.Driver.Core.Servers;
 using NSubstitute;
 using System.Net;
 using System.Reflection;
+using TheGateKeeper.Server.Feedback;
 using TheGateKeeper.Server.Groups;
 using TheGateKeeper.Server.Places;
 using TheGateKeeper.Server.Recipes;
@@ -13,7 +14,7 @@ using TheGateKeeper.Server.Recipes;
 namespace TheGatekeeper.Server.Tests;
 
 /// <summary>
-/// The groups, recipes and places in memory (see <see cref="InMemoryCollection{T}"/>), behind one database client.
+/// The groups, recipes, places and reports in memory (see <see cref="InMemoryCollection{T}"/>), behind one database client.
 /// </summary>
 internal sealed class InMemoryGroups
 {
@@ -25,6 +26,8 @@ internal sealed class InMemoryGroups
 
     public InMemoryCollection<PlaceDaoV1> Places { get; }
 
+    public InMemoryCollection<FeedbackDaoV1> Feedback { get; }
+
     public InMemoryGroups()
     {
         var database = Substitute.For<IMongoDatabase>();
@@ -32,6 +35,7 @@ internal sealed class InMemoryGroups
         _groups = new InMemoryCollection<GroupDaoV1>(database, "groups", EnsureNameIsFree);
         Recipes = new InMemoryCollection<RecipeDaoV1>(database, "recipes");
         Places = new InMemoryCollection<PlaceDaoV1>(database, "places");
+        Feedback = new InMemoryCollection<FeedbackDaoV1>(database, "feedback");
     }
 
     /// <summary>

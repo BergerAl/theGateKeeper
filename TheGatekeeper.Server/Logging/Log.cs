@@ -5,7 +5,7 @@ namespace TheGateKeeper.Server.Logging
     /// Event ID ranges: 1-99 startup and seeding, 1000-1099 background worker, 1100-1199 scheduled tasks,
     /// 1200-1299 Keycloak, 1300-1399 voting, 1400-1499 web push, 1500-1599 match watcher,
     /// 1600-1699 app configuration, 1700-1799 standings and history, 1800-1899 wheel,
-    /// 1900-1999 groups, 2000-2099 recipes, 2100-2199 places.
+    /// 1900-1999 groups, 2000-2099 recipes, 2100-2199 places, 2200-2299 feedback.
     /// From Information up, log ids only: no Keycloak usernames, no text a user typed, no addresses. The names of the
     /// players in the public standings are fine. Routine messages of a worker round are Debug.
     /// </summary>
@@ -314,5 +314,14 @@ namespace TheGateKeeper.Server.Logging
             LoggerMessage.Define<string, string>(LogLevel.Error, new EventId(2100, nameof(PlaceRequestFailed)), "A place request of user {UserId} for place {PlaceId} failed");
 
         public static void PlaceRequestFailed(this ILogger logger, string userId, string placeId, Exception ex) => s_placeRequestFailed(logger, userId, placeId, ex);
+
+        // Feedback 2200-2299: ids only, never titles or other content
+        private static readonly Action<ILogger, string, string, Exception?> s_feedbackRequestFailed =
+            LoggerMessage.Define<string, string>(LogLevel.Error, new EventId(2200, nameof(FeedbackRequestFailed)), "A feedback request of user {UserId} for report {FeedbackId} failed");
+        private static readonly Action<ILogger, Exception?> s_feedbackNotificationFailed =
+            LoggerMessage.Define(LogLevel.Error, new EventId(2201, nameof(FeedbackNotificationFailed)), "Could not send the push message about a report");
+
+        public static void FeedbackRequestFailed(this ILogger logger, string userId, string feedbackId, Exception ex) => s_feedbackRequestFailed(logger, userId, feedbackId, ex);
+        public static void FeedbackNotificationFailed(this ILogger logger, Exception ex) => s_feedbackNotificationFailed(logger, ex);
     }
 }

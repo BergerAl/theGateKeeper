@@ -12,7 +12,14 @@ namespace TheGateKeeper.Server.InfrastructureService
         Task SaveSubscriptionAsync(string userId, string endpoint, string p256dh, string auth);
         Task RemoveSubscriptionAsync(string userId);
         Task SendNotificationToAllAsync(string title, string body, string? icon = null);
-        Task SendNotificationToUserAsync(string userId, string title, string body, string? icon = null);
+
+        /// <summary>
+        /// Sends to the device this user subscribed last, or to nobody. A refused message is logged and not reported.
+        /// </summary>
+        /// <param name="url">The path that opens on a tap. Without it a tap opens the app as it is, or the start page.</param>
+        Task SendNotificationToUserAsync(string userId, string title, string body, string? icon = null, string? url = null);
+
+        Task<IReadOnlyList<string>> GetSubscribedUserIdsAsync(CancellationToken cancellationToken);
         string GetVapidPublicKey();
     }
 
@@ -73,7 +80,7 @@ namespace TheGateKeeper.Server.InfrastructureService
             var filteredSubs = enabledUserIds is not null
                 ? allSubs.Where(s => enabledUserIds.Contains(s.UserId)).ToList()
                 : allSubs;
-            var tasks = filteredSubs.Select(sub => SendToSubscriptionAsync(sub, title, body, icon));
+            var tasks = filteredSubs.Select(sub => SendToSubscriptionAsync(sub, title, body, icon, url: null));
             await Task.WhenAll(tasks).ConfigureAwait(false);
         }
 
@@ -94,7 +101,13 @@ namespace TheGateKeeper.Server.InfrastructureService
             }
         }
 
-        public async Task SendNotificationToUserAsync(string userId, string title, string body, string? icon = null)
+        public async Task<IReadOnlyList<string>> GetSubscribedUserIdsAsync(CancellationToken cancellationToken)
+        {
+            var subscriptions = await _subscriptions.Find(Builders<PushSubscriptionDaoV1>.Filter.Empty).ToListAsync(cancellationToken).ConfigureAwait(false);
+            return subscriptions.Select(s => s.UserId).ToList();
+        }
+
+        public async Task SendNotificationToUserAsync(string userId, string title, string body, string? icon = null, string? url = null)
         {
             var filter = Builders<PushSubscriptionDaoV1>.Filter.Eq(s => s.UserId, userId);
             var sub = await _subscriptions.Find(filter).FirstOrDefaultAsync().ConfigureAwait(false);
@@ -102,10 +115,24 @@ namespace TheGateKeeper.Server.InfrastructureService
             {
                 return;
             }
-            await SendToSubscriptionAsync(sub, title, body, icon).ConfigureAwait(false);
+            await SendToSubscriptionAsync(sub, title, body, icon, url).ConfigureAwait(false);
         }
 
-        private async Task SendToSubscriptionAsync(PushSubscriptionDaoV1 sub, string title, string body, string? icon)
+        /// <summary>
+        /// The message as public/sw.js of the frontend reads it. Installed apps can still run an older version of that
+        /// file, which ignores fields it does not know.
+        /// </summary>
+        internal static string CreatePayload(string title, string body, string? icon, string? url)
+        {
+            var message = new Dictionary<string, string> { ["title"] = title, ["body"] = body, ["icon"] = icon ?? "/images/clown.png" };
+            if (url is not null)
+            {
+                message["url"] = url;
+            }
+            return System.Text.Json.JsonSerializer.Serialize(message);
+        }
+
+        private async Task SendToSubscriptionAsync(PushSubscriptionDaoV1 sub, string title, string body, string? icon, string? url)
         {
             try
             {
@@ -113,14 +140,7 @@ namespace TheGateKeeper.Server.InfrastructureService
                 webPushClient.SetVapidDetails(_vapidSubject, _vapidPublicKey, _vapidPrivateKey);
 
                 var subscription = new PushSubscription(sub.Endpoint, sub.P256DH, sub.Auth);
-                var payload = System.Text.Json.JsonSerializer.Serialize(new
-                {
-                    title,
-                    body,
-                    icon = icon ?? "/images/clown.png"
-                });
-
-                await webPushClient.SendNotificationAsync(subscription, payload).ConfigureAwait(false);
+                await webPushClient.SendNotificationAsync(subscription, CreatePayload(title, body, icon, url)).ConfigureAwait(false);
             }
             catch (WebPushException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Gone
                                            || ex.StatusCode == System.Net.HttpStatusCode.NotFound)

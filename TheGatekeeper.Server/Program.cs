@@ -13,6 +13,7 @@ using TheGateKeeper.Server.Configuration;
 using TheGateKeeper.Server.ConnectionManager;
 using TheGateKeeper.Server.Endpoints;
 using TheGateKeeper.Server.Entries;
+using TheGateKeeper.Server.Feedback;
 using TheGateKeeper.Server.Groups;
 using TheGateKeeper.Server.InfrastructureService;
 using TheGateKeeper.Server.Keycloak;
@@ -54,6 +55,8 @@ builder.Services.AddSingleton<IGroupRepository, GroupRepository>();
 builder.Services.AddSingleton<IGroupMembership, GroupMembership>();
 builder.Services.AddSingleton<IRecipeRepository, RecipeRepository>();
 builder.Services.AddSingleton<IPlaceRepository, PlaceRepository>();
+builder.Services.AddSingleton<IFeedbackRepository, FeedbackRepository>();
+builder.Services.AddSingleton<IFeedbackNotifier, FeedbackNotifier>();
 // Needed for every type of entry, or deleting a group hides its entries from everyone. A test checks this.
 builder.Services.AddSingleton<IGroupEntries>(sp => new GroupEntries<RecipeDaoV1>(sp.GetRequiredService<IMongoClient>(), RecipeDaoV1.CollectionName));
 builder.Services.AddSingleton<IGroupEntries>(sp => new GroupEntries<PlaceDaoV1>(sp.GetRequiredService<IMongoClient>(), PlaceDaoV1.CollectionName));
@@ -174,6 +177,7 @@ endpoints.MapWheelEndpoints();
 endpoints.MapGroupEndpoints();
 endpoints.MapRecipeEndpoints();
 endpoints.MapPlaceEndpoints();
+endpoints.MapFeedbackEndpoints();
 
 app.Run();
 

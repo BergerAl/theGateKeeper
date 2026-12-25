@@ -142,6 +142,7 @@ internal sealed class InMemoryCollection<T> where T : class
                 "$exists" => o.Value.AsBoolean == actual is not null,
                 "$ne" => !MatchesField(actual, o.Value),
                 "$in" => o.Value.AsBsonArray.Any(v => MatchesField(actual, v)),
+                "$gt" => actual is not null && actual.BsonType == o.Value.BsonType && actual > o.Value,
                 "$lt" => actual is not null && actual.BsonType == o.Value.BsonType && actual < o.Value,
                 _ => throw new NotSupportedException(o.Name),
             });

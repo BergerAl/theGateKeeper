@@ -1,6 +1,7 @@
 using MongoDB.Driver;
 using TheGatekeeper.Contracts;
 using TheGateKeeper.Server.Entries;
+using TheGateKeeper.Server.Feedback;
 using TheGateKeeper.Server.Groups;
 using TheGateKeeper.Server.Logging;
 using TheGateKeeper.Server.Places;
@@ -48,6 +49,8 @@ namespace TheGateKeeper.Server.InfrastructureService
                 new CreateIndexOptions { Name = "creatorId_groupId" }, cancellationToken),
             CreateIndexAsync(PlaceDaoV1.CollectionName, Builders<PlaceDaoV1>.IndexKeys.Ascending(p => p.GroupId).Descending(p => p.Id),
                 new CreateIndexOptions { Name = "groupId" }, cancellationToken),
+            CreateIndexAsync(FeedbackDaoV1.CollectionName, Builders<FeedbackDaoV1>.IndexKeys.Ascending(r => r.CreatorId).Descending(r => r.Id),
+                new CreateIndexOptions { Name = "creatorId" }, cancellationToken),
             FinishGroupDeletionsAsync(cancellationToken));
 
         private async Task PrepareGateKeeperAsync(CancellationToken cancellationToken)
