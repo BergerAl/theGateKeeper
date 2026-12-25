@@ -50,8 +50,20 @@ const toBody = (body: object) => JSON.stringify(body, (key, value: unknown) =>
 
 const TIME_LIMIT_MS = 30_000;
 
-/** A phone that loses its connection can leave a call open for minutes. It ends after the time limit, answer included. */
-export async function callEntries<T = void>(kind: EntryKind, token: string | undefined, method: string, path: string, options: { body?: object, signal?: AbortSignal } = {}): Promise<T> {
+interface CallOptions {
+    body?: object;
+    signal?: AbortSignal;
+}
+
+export const callEntries = <T = void>(kind: EntryKind, token: string | undefined, method: string, path: string, options?: CallOptions): Promise<T> =>
+    callApi<T>(token, method, `/api/${kind}s${path}`,
+        `The server did not answer. The ${kind} may already have been ${method === 'DELETE' ? 'deleted' : 'saved'}, so please check the list before you try again.`, options);
+
+/**
+ * A phone that loses its connection can leave a call open for minutes. It ends after the time limit, answer included.
+ * `noAnswer` is the message for a change that may have been stored although no answer came.
+ */
+export async function callApi<T = void>(token: string | undefined, method: string, address: string, noAnswer: string, options: CallOptions = {}): Promise<T> {
     const unreachable = 'The server is not reachable. Please check your connection.';
     const call = new AbortController();
     let timedOut = false;
@@ -65,7 +77,7 @@ export async function callEntries<T = void>(kind: EntryKind, token: string | und
     let response: Response | undefined;
     let text: string;
     try {
-        response = await fetch(`${domainUrlPrefix()}/api/${kind}s${path}`, {
+        response = await fetch(domainUrlPrefix() + address, {
             method,
             headers: {
                 Authorization: `Bearer ${token}`,
@@ -76,9 +88,7 @@ export async function callEntries<T = void>(kind: EntryKind, token: string | und
         });
         text = await response.text();
     } catch {
-        throw new EntryError(method !== 'GET' && (timedOut || response?.ok)
-            ? `The server did not answer. The ${kind} may already have been ${method === 'DELETE' ? 'deleted' : 'saved'}, so please check the list before you try again.`
-            : unreachable, token);
+        throw new EntryError(method !== 'GET' && (timedOut || response?.ok) ? noAnswer : unreachable, token);
     } finally {
         clearTimeout(timer);
         options.signal?.removeEventListener('abort', abort);

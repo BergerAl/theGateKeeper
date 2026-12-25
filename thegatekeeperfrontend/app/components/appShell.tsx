@@ -13,12 +13,13 @@ import { FrontEndInfoDtoV1, GateKeeperAppInfoDtoV1, AppConfigurationDtoV1, Displ
 import { useAbilities } from '../common/abilities';
 import { endlessRetryPolicy, keepConnected } from '../common/liveConnection';
 import { cleanAddressBar, safeReturnAddress } from '../common/loginReturn';
-import { isCollectionsPage, isIndependentPage } from '../common/routes';
+import { isCollectionsPage, isFeedbackPage, isIndependentPage } from '../common/routes';
 import { useHealthCheck } from '../common/useHealthCheck';
 import { useMyGroups } from '../common/useMyGroups';
 import ResponsiveAppBar from './appBar';
 import { ChartComponent } from './chartComponent';
 import { ControlPanel } from './controlPanel';
+import { FeedbackDialog } from './feedback/feedbackDialog';
 import { PWAInstallPrompt } from './installPrompt';
 import { ResultPage } from './resultPage';
 import { SimpleSnackbar } from './snackBar';
@@ -76,8 +77,8 @@ export const AppShell: React.FC<AppShellProps> = ({ isReturning, returnTo, child
         dispatch(fetchGateKeeperInfo());
     }, [dispatch]);
 
-    // Every login arrives at the start page, also one that returns to recipes or places.
-    useHealthCheck(!loginPending && !isReturning && !isCollectionsPage(pathname));
+    // Every login arrives at the start page, also one that returns to recipes, places or feedback.
+    useHealthCheck(!loginPending && !isReturning && !isCollectionsPage(pathname) && !isFeedbackPage(pathname));
 
     useMyGroups();
 
@@ -111,6 +112,7 @@ export const AppShell: React.FC<AppShellProps> = ({ isReturning, returnTo, child
                 accessToken={accessToken}
             />
             <ResponsiveAppBar />
+            <FeedbackDialog />
             {showResultPage ? <ResultPage /> : children}
             <ControlPanel />
         </ThemeProvider>

@@ -223,12 +223,15 @@ The backend reads the user list with its own client instead of the master admin:
 3. *Service accounts roles* → *Assign role* → filter by clients → `realm-management` `view-users`.
 4. *Credentials* → copy the client secret into `./secrets/keycloak_backend_client_secret`.
 
+`view-users` also lets the backend find out who is an admin, for the push message about new feedback. An admin whose client role
+`realm-admin` comes from a group instead of a direct assignment is not found; the realm role `Admin` works in both cases.
+
 ### Roles
 
 Admin functions need the realm role `Admin` (or the client role `realm-management` → `realm-admin`).
 The backend enforces it; the frontend only hides what a user cannot use.
 
-Frontend routes: `/` standings, `/results/`, `/users/` and `/votes/` (logged in), `/admin/` (Admin).
+Frontend routes: `/` standings, `/results/`, `/users/`, `/votes/` and `/feedback/` (logged in), `/admin/` (Admin).
 
 ## Tests and CI
 

@@ -18,11 +18,12 @@ import Snackbar from '@mui/material/Snackbar';
 import Alert from '@mui/material/Alert';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useAppSelector } from '@/store/hooks';
+import { useAppDispatch, useAppSelector } from '@/store/hooks';
+import { openFeedbackForm } from '@/store/features/feedbackSlice';
 import { domainUrlPrefix } from '@/store/backEndCalls';
 import { useAbilities } from '../common/abilities';
 import { loginReturnState } from '../common/loginReturn';
-import { appRoutes, isInMenu, normalizePath } from '../common/routes';
+import { appRoutes, feedbackPath, isInMenu, normalizePath } from '../common/routes';
 import { Tooltip } from '@mui/material';
 import ClickAwayListener from '@mui/material/ClickAwayListener';
 import { translateUsersOnline } from '../common/common';
@@ -83,6 +84,11 @@ function ResponsiveAppBar() {
 
     const navigationOptions = appRoutes.filter(route => isInMenu(route, enabledTabs, abilities));
     const isActive = (path: string) => normalizePath(pathname) === path;
+    const dispatch = useAppDispatch();
+    const openFeedback = () => {
+        handleCloseNavMenu();
+        dispatch(openFeedbackForm(pathname));
+    };
     return (
         <>
         <AppBar position="static">
@@ -135,7 +141,11 @@ function ResponsiveAppBar() {
                             onClose={handleCloseNavMenu}
                             sx={{ display: { xs: 'block', md: 'none' } }}
                         >
-                            {navigationOptions.map((route) => (
+                            {navigationOptions.map((route) => route.path === feedbackPath ? (
+                                <MenuItem key={route.path} aria-haspopup="dialog" selected={isActive(route.path)} onClick={openFeedback}>
+                                    <Typography sx={{ textAlign: 'center' }}>{route.label}</Typography>
+                                </MenuItem>
+                            ) : (
                                 <MenuItem
                                     key={route.path}
                                     component={Link}
@@ -189,22 +199,21 @@ function ResponsiveAppBar() {
                         THE GATEKEEPER
                     </Typography>
                     <Box sx={{ flexGrow: 1, display: { xs: 'none', md: 'flex' } }}>
-                        {navigationOptions.map((route) => (
-                            <Button
-                                key={route.path}
-                                component={Link}
-                                href={route.path}
-                                sx={{
-                                    my: 2,
-                                    color: 'white',
-                                    display: 'block',
-                                    borderBottom: isActive(route.path) ? '2px solid white' : '2px solid transparent',
-                                    borderRadius: 0,
-                                }}
-                            >
-                                {route.label}
-                            </Button>
-                        ))}
+                        {navigationOptions.map((route) => {
+                            const style = {
+                                my: 2,
+                                color: 'white',
+                                display: 'block',
+                                borderBottom: isActive(route.path) ? '2px solid white' : '2px solid transparent',
+                                borderRadius: 0,
+                                whiteSpace: 'nowrap',
+                                // All entries of an admin only fit side by side when they are close together.
+                                ...(canUseCollections && { minWidth: 0, px: { md: 0.5, lg: 1 } }),
+                            };
+                            return route.path === feedbackPath
+                                ? <Button key={route.path} aria-haspopup="dialog" onClick={openFeedback} sx={style}>{route.label}</Button>
+                                : <Button key={route.path} component={Link} href={route.path} sx={style}>{route.label}</Button>;
+                        })}
                     </Box>
                     {/* Notification Bell — visible only when logged in */}
                     {auth.isAuthenticated && (

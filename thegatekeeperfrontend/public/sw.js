@@ -23,22 +23,46 @@ self.addEventListener('push', (event) => {
             body: data.body,
             icon: data.icon,
             badge: '/images/clown.png',
+            // Only some messages have an address.
+            data: { url: data.url },
         })
     );
 });
 
+// Only addresses of this app are opened.
+function readAddress(url) {
+    try {
+        const address = new URL(url, self.location.origin);
+        return address.origin === self.location.origin ? address : undefined;
+    } catch (e) {
+        return undefined;
+    }
+}
+
+async function openMessage(url) {
+    const clientList = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const address = typeof url === 'string' ? readAddress(url) : undefined;
+    const open = clientList.find((client) => client.url && 'focus' in client
+        && (!address || new URL(client.url).pathname === address.pathname));
+    if (open) {
+        return open.focus();
+    }
+    // The login belongs to one window, so an open one goes to the page instead of a new one, which would ask for the login.
+    const other = address && clientList.find((client) => 'navigate' in client);
+    if (other) {
+        try {
+            await other.focus();
+            return await other.navigate(address.href);
+        } catch (e) {
+            console.warn('The open window could not go to the page', e);
+        }
+    }
+    if (clients.openWindow) {
+        return clients.openWindow(address ? address.href : '/');
+    }
+}
+
 self.addEventListener('notificationclick', (event) => {
     event.notification.close();
-    event.waitUntil(
-        clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
-            for (const client of clientList) {
-                if (client.url && 'focus' in client) {
-                    return client.focus();
-                }
-            }
-            if (clients.openWindow) {
-                return clients.openWindow('/');
-            }
-        })
-    );
+    event.waitUntil(openMessage(event.notification.data?.url));
 });
