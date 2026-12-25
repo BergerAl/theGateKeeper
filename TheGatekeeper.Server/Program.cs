@@ -39,10 +39,11 @@ builder.Configuration.AddJsonFile($"appsettings.{builder.Environment.Environment
 // Makes the secrets bindable through IOptions (for example KeycloakAdmin:ClientSecret, Vapid:PrivateKey).
 builder.Configuration.AddSecretFiles();
 
-var logger = LogSetup.CreateLogger(builder.Configuration, sinks => sinks.Console());
+var logger = LogSetup.CreateLogger(builder.Configuration, builder.Environment.EnvironmentName, sinks => sinks.Console());
 
 // Add services to the container.
-builder.Services.AddSerilog(logger);
+// Disposed with the app, which sends the last lines to Grafana Cloud.
+builder.Services.AddSerilog(logger, dispose: true);
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddMemoryCache();
 builder.Services.AddSingleton<IRiotApi, RiotApi>();

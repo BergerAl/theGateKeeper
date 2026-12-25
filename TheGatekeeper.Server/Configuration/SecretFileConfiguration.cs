@@ -16,6 +16,7 @@ namespace TheGateKeeper.Server.Configuration
             ["vapid_private_key"] = "Vapid:PrivateKey",
             ["vapid_subject"] = "Vapid:Subject",
             ["keycloak_backend_client_secret"] = "KeycloakAdmin:ClientSecret",
+            ["grafana_otlp_auth"] = "Grafana:OtlpAuth",
         };
 
         /// <summary>

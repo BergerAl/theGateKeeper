@@ -42,12 +42,7 @@ namespace TheGateKeeper.Server.Logging
             }
             var text = exception.ToString();
             var masked = masker.Apply(text);
-            return masked == text ? exception : new MaskedException(masker.Apply(exception.Message), masked);
-        }
-
-        private sealed class MaskedException(string message, string text) : Exception(message)
-        {
-            public override string ToString() => text;
+            return masked == text ? exception : new MaskedException(exception.GetType(), masker.Apply(exception.Message), masked);
         }
     }
 }

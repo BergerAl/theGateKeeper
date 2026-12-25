@@ -1,0 +1,282 @@
+using Microsoft.Extensions.Configuration;
+using Serilog.Core;
+using Serilog.Events;
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Net;
+using System.Text;
+using TheGateKeeper.Server.Configuration;
+using TheGateKeeper.Server.Logging;
+
+namespace TheGatekeeper.Server.Tests;
+
+/// <summary>
+/// The logger of the app with a dummy secret. Collects what reaches the console and takes the place of Grafana Cloud.
+/// </summary>
+internal sealed class GrafanaLog : HttpMessageHandler, ILogEventSink
+{
+    public const string Token = "glc_ZHVtbXktdG9rZW4+Pz8/";
+    public const string Decoded = $"1234567:{Token}";
+    /// <summary>
+    /// <see cref="Decoded"/> in base64.
+    /// </summary>
+    public const string Secret = "MTIzNDU2NzpnbGNfWkhWdGJYa3RkRzlyWlc0K1B6OC8=";
+    public const string Endpoint = "https://grafana.invalid/otlp";
+
+    private readonly Func<CancellationToken, Task<HttpStatusCode>> _answer;
+    private readonly ConcurrentQueue<LogEvent> _console = new();
+    private readonly ConcurrentQueue<string> _requests = new();
+
+    public Logger Logger { get; }
+
+    public GrafanaLog(Func<CancellationToken, Task<HttpStatusCode>>? answer = null, string? secret = Secret, string? endpoint = Endpoint)
+    {
+        _answer = answer ?? (_ => Task.FromResult(HttpStatusCode.OK));
+        Logger = LogSetup.CreateLogger(Configuration(secret, endpoint), "Production", sinks => sinks.Sink(this), grafanaHandler: this);
+    }
+
+    public IReadOnlyCollection<LogEvent> Events => _console;
+
+    public string Console => string.Join('\n', _console.Select(e => $"[{e.Level}] {e.RenderMessage().Replace("\"", "", StringComparison.Ordinal)} {e.Exception}"));
+
+    /// <summary>
+    /// The texts in the binary requests are readable.
+    /// </summary>
+    public string Sent => string.Join('\n', _requests);
+
+    public int RequestCount => _requests.Count;
+
+    public static IConfiguration Configuration(string? secret, string? endpoint) => new ConfigurationBuilder()
+        .AddInMemoryCollection(new Dictionary<string, string?> { ["Grafana:OtlpAuth"] = secret, ["Grafana:OtlpEndpoint"] = endpoint, ["Serilog:MinimumLevel:Default"] = "Verbose" })
+        .Build();
+
+    public void Emit(LogEvent logEvent) => _console.Enqueue(logEvent);
+
+    public async Task WaitForConsoleAsync(string text)
+    {
+        for (var i = 0; !Console.Contains(text, StringComparison.Ordinal); i++)
+        {
+            Assert.IsLessThan(400, i, $"'{text}' was not logged:\n{Console}");
+            await Task.Delay(50);
+        }
+    }
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        Assert.AreEqual($"{Endpoint}/v1/logs", request.RequestUri?.AbsoluteUri);
+        Assert.AreEqual($"Basic {Secret}", request.Headers.Authorization?.ToString());
+        _requests.Enqueue(Encoding.UTF8.GetString(await request.Content!.ReadAsByteArrayAsync(cancellationToken)));
+        return new HttpResponseMessage(await _answer(cancellationToken));
+    }
+}
+
+[TestClass]
+public sealed class GrafanaConfigTests
+{
+    [TestMethod]
+    [DataRow("{0}")]
+    [DataRow("{0}\r\n")]
+    [DataRow("\uFEFF{0}\n")]
+    [DataRow("Basic {0}")]
+    [DataRow("\uFEFFBasic {0}\r\n")]
+    [DataRow("Authorization=Basic {0}")]
+    [DataRow("OTEL_EXPORTER_OTLP_HEADERS=\"Authorization=Basic%20{0}\"\n")]
+    public void Secret_IsReadHoweverItWasCopied(string file)
+    {
+        var config = new GrafanaConfig(GrafanaLog.Configuration(string.Format(null, file, GrafanaLog.Secret), GrafanaLog.Endpoint));
+
+        Assert.IsNull(config.Problem);
+        Assert.AreEqual($"Basic {GrafanaLog.Secret}", config.Authorization);
+    }
+
+    [TestMethod]
+    [DataRow("https://grafana.invalid/otlp")]
+    [DataRow("https://grafana.invalid/otlp/")]
+    [DataRow("https://grafana.invalid/otlp/v1/logs")]
+    [DataRow("https://grafana.invalid/otlp/v1/logs/")]
+    public void Endpoint_GetsTheLogsPathOnce(string endpoint)
+    {
+        var config = new GrafanaConfig(GrafanaLog.Configuration(GrafanaLog.Secret, endpoint));
+
+        Assert.AreEqual("https://grafana.invalid/otlp/v1/logs", config.LogsEndpoint?.AbsoluteUri);
+    }
+
+    [TestMethod]
+    [DataRow(null, GrafanaLog.Endpoint, false)]
+    [DataRow("", GrafanaLog.Endpoint, false)]
+    [DataRow("\uFEFF\r\n", GrafanaLog.Endpoint, false)]
+    [DataRow("Basic ", GrafanaLog.Endpoint, false)]
+    [DataRow("glc_dummyTokenOnly", GrafanaLog.Endpoint, true)]
+    [DataRow("dummyBrokenVälue", GrafanaLog.Endpoint, true)]
+    [DataRow("%", GrafanaLog.Endpoint, true)]
+    [DataRow("Zm9vYmFyZm9vYmFy", GrafanaLog.Endpoint, true)]
+    [DataRow(GrafanaLog.Secret, null, false)]
+    [DataRow(GrafanaLog.Secret, "not an address", true)]
+    [DataRow(GrafanaLog.Secret, "http://grafana.invalid/otlp", true)]
+    public void UnusableValue_SwitchesSendingOffAndSaysSoOnce(string? secret, string? endpoint, bool isMistake)
+    {
+        var log = new GrafanaLog(secret: secret, endpoint: endpoint);
+        log.Logger.Error("still logged");
+        log.Logger.Dispose();
+
+        Assert.AreEqual(0, log.RequestCount);
+        Assert.HasCount(2, log.Events);
+        var line = log.Events.First();
+        Assert.AreEqual(isMistake ? LogEventLevel.Warning : LogEventLevel.Information, line.Level);
+        var text = line.RenderMessage();
+        StringAssert.StartsWith(text, "Logs are not sent to Grafana Cloud: ");
+        foreach (var value in new[] { secret, endpoint }.Where(value => value?.Trim().Length > 1 && value != "Basic "))
+        {
+            Assert.IsFalse(text.Contains(value!, StringComparison.Ordinal), text);
+        }
+    }
+}
+
+[TestClass]
+public sealed class GrafanaSinkTests
+{
+    [TestMethod]
+    public void Lines_ArriveWithServiceEnvironmentAndLevel()
+    {
+        var log = new GrafanaLog();
+        log.Logger.ForContext("SourceContext", "dummySource").Information("Stored match {MatchId}", "EUW1_4711");
+        log.Logger.Debug("dummy detail");
+        log.Logger.Dispose();
+
+        foreach (var text in new[] { "service.name", "the-gate-keeper", "deployment.environment.name", "Production", "dummySource", "Stored match EUW1_4711", "Information" })
+        {
+            StringAssert.Contains(log.Sent, text);
+        }
+        Assert.IsFalse(log.Sent.Contains("dummy detail", StringComparison.Ordinal));
+        Assert.IsFalse(log.Sent.Contains(Environment.MachineName, StringComparison.OrdinalIgnoreCase), "the host name is sent");
+    }
+
+    [TestMethod]
+    public void AddressesOfRequests_StayAtHome()
+    {
+        var log = new GrafanaLog();
+        log.Logger.ForContext("RequestPath", "/api/dummyUsername").Error("Reading failed");
+        log.Logger.ForContext("SourceContext", "Microsoft.AspNetCore.Hosting.Diagnostics").Information("Request starting {Path}", "/api/dummyUsername");
+        log.Logger.ForContext("SourceContext", "System.Net.Http.HttpClient.riot.LogicalHandler").Information("Start {Path}", "/api/dummyUsername");
+        log.Logger.Dispose();
+
+        StringAssert.Contains(log.Sent, "Reading failed");
+        Assert.IsFalse(log.Sent.Contains("dummyUsername", StringComparison.Ordinal), log.Sent);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Exception_ArrivesWithTypeMessageAndStackTrace(bool isMasked)
+    {
+        var log = new GrafanaLog();
+        try
+        {
+            throw new InvalidOperationException(isMasked ? $"dummy message {GrafanaLog.Token}" : "dummy message");
+        }
+        catch (InvalidOperationException ex)
+        {
+            log.Logger.Error(ex, "It failed");
+        }
+        log.Logger.Dispose();
+
+        foreach (var text in new[] { "exception.type", "exception.message", "exception.stacktrace", "System.InvalidOperationException", isMasked ? "dummy message ***" : "dummy message", $"at {typeof(GrafanaSinkTests).FullName}" })
+        {
+            StringAssert.Contains(log.Sent, text);
+        }
+        Assert.IsFalse(log.Sent.Contains("MaskedException", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public void Secret_IsMaskedInEveryForm()
+    {
+        var log = new GrafanaLog(secret: $"Basic {GrafanaLog.Secret}\n");
+        string[] forms = [GrafanaLog.Secret, GrafanaLog.Decoded, GrafanaLog.Token, Uri.EscapeDataString(GrafanaLog.Secret), Uri.EscapeDataString(GrafanaLog.Token)];
+        foreach (var form in forms)
+        {
+            log.Logger.Error(new InvalidOperationException($"header {form}"), $"text {form} {{Value}}", form);
+        }
+        log.Logger.Dispose();
+
+        foreach (var form in forms)
+        {
+            Assert.IsFalse(log.Console.Contains(form, StringComparison.Ordinal), log.Console);
+            Assert.IsFalse(log.Sent.Contains(form, StringComparison.Ordinal), log.Sent);
+        }
+        StringAssert.Contains(log.Sent, "text *** ***");
+    }
+
+    [TestMethod]
+    public void VeryLongTexts_AreCut()
+    {
+        var log = new GrafanaLog();
+        log.Logger.Error(new InvalidOperationException(new string('x', 100_000)), "Failed with {Text}", new string('y', 100_000));
+        log.Logger.Dispose();
+
+        Assert.IsLessThan(GrafanaSink.MaxTextLength * 5, log.Sent.Length);
+    }
+
+    [TestMethod]
+    public async Task FailedSending_IsReportedOnceOnTheConsoleOnly()
+    {
+        var status = HttpStatusCode.Unauthorized;
+        var log = new GrafanaLog(_ => status == 0 ? throw new HttpRequestException(HttpRequestError.NameResolutionError, GrafanaLog.Secret) : Task.FromResult(status));
+        await log.WaitForConsoleAsync("Logs do not reach Grafana Cloud: status 401");
+        status = 0;
+        log.Logger.Information("during the outage");
+        for (var i = 0; log.RequestCount < 2; i++)
+        {
+            Assert.IsLessThan(600, i);
+            await Task.Delay(50);
+        }
+        status = HttpStatusCode.OK;
+        await log.WaitForConsoleAsync("Logs reach Grafana Cloud again");
+        log.Logger.Dispose();
+
+        Assert.AreEqual(1, log.Console.Split("do not reach").Length - 1, log.Console);
+        StringAssert.Contains(log.Sent, "during the outage");
+        Assert.IsFalse(log.Sent.Contains("reach Grafana Cloud", StringComparison.Ordinal), log.Sent);
+    }
+
+    [TestMethod]
+    public void SilentServer_BlocksNeitherTheAppNorItsEnd()
+    {
+        var log = new GrafanaLog(async cancellationToken =>
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return HttpStatusCode.OK;
+        });
+
+        var watch = Stopwatch.StartNew();
+        for (var i = 0; i < 5 * GrafanaSink.QueueLimit; i++)
+        {
+            log.Logger.Information("line {Number}", i);
+        }
+        Assert.IsLessThan(GrafanaDelivery.RequestTimeout, watch.Elapsed);
+
+        watch.Restart();
+        log.Logger.Dispose();
+        Assert.IsLessThan(GrafanaDelivery.ShutdownTimeout + TimeSpan.FromSeconds(3), watch.Elapsed);
+        Assert.IsTrue(log.Console.Contains($"line {(5 * GrafanaSink.QueueLimit) - 1} ", StringComparison.Ordinal), "a line is missing on the console");
+        Assert.IsTrue(log.Console.Contains("Logs do not reach Grafana Cloud: no answer in time", StringComparison.Ordinal), "the problem is not reported");
+    }
+
+    [TestMethod]
+    public void LongOutage_KeepsALimitedNumberOfLines()
+    {
+        using var isOpen = new ManualResetEventSlim();
+        var log = new GrafanaLog(async cancellationToken =>
+        {
+            await Task.Run(() => isOpen.Wait(cancellationToken), cancellationToken);
+            return HttpStatusCode.OK;
+        });
+        for (var i = 0; i < 5 * GrafanaSink.QueueLimit; i++)
+        {
+            log.Logger.Information("line {Number}", i);
+        }
+        isOpen.Set();
+        log.Logger.Dispose();
+
+        Assert.IsLessThan(2 * GrafanaSink.QueueLimit, log.Sent.Split("Number").Length);
+    }
+}
