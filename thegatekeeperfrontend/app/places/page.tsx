@@ -1,15 +1,10 @@
 "use client"
-import Box from '@mui/material/Box';
-import Typography from '@mui/material/Typography';
-import { PageGuard } from "../components/pageGuard";
+import { loadPlace, searchPlaces } from '@/store/placeCalls';
+import { EntryPage } from '../components/entries/entryPage';
+import { PlaceForm } from '../components/places/placeForm';
+import { noPlaceFilters, PlaceList } from '../components/places/placeList';
+import { PlaceView } from '../components/places/placeView';
 
 export default function PlacesPage() {
-  return (
-    <PageGuard requires="collections" loginPrompt="Please log in to see your places.">
-      <Box component="main" sx={{ p: 2 }}>
-        <Typography variant="h5" component="h1" color="primary" gutterBottom>Places</Typography>
-        <Typography color="primary">There are no places here yet. You will be able to add them later.</Typography>
-      </Box>
-    </PageGuard>
-  );
+    return <EntryPage kind="place" load={loadPlace} search={searchPlaces} noFilters={noPlaceFilters} List={PlaceList} Form={PlaceForm} View={PlaceView} />;
 }

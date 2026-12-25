@@ -50,7 +50,13 @@ export function useEntry<E extends Entry>(
         if (error?.status === 401 && accessToken !== error.token) load();
     }, [load, error, accessToken]);
 
-    return { entry, setEntry, error, load };
+    /** Shows what the server has stored just now. A call that is still running may have read the entry before that. */
+    const replaceEntry = useCallback((stored: E) => {
+        request.current++;
+        setEntry(stored);
+    }, []);
+
+    return { entry, setEntry: replaceEntry, error, load };
 }
 
 export const Loading: React.FC = () => <Box sx={{ display: 'flex', justifyContent: 'center', mt: 4 }}><CircularProgress aria-label="Loading" /></Box>;
