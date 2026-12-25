@@ -890,4 +890,23 @@ public sealed class RecipeEndpointTests
 
         await recipes.Indexes.Received(1).CreateOneAsync(Arg.Is<CreateIndexModel<RecipeDaoV1>>(m => m.Options.Name == "groupId"), Arg.Any<CreateOneIndexOptions>(), Arg.Any<CancellationToken>());
     }
+
+    /// <summary>
+    /// The answer has no such fields, so only the repository shows whether they were read.
+    /// </summary>
+    [TestMethod]
+    public async Task List_DoesNotReadLongContent()
+    {
+        using var setup = new Setup();
+        setup.Recipes.Add(new RecipeDaoV1 { Id = UnknownId, CreatorId = "id-alice", Notes = "x", SearchText = "x", Steps = ["x"], Ingredients = [new() { Name = "x" }] });
+        var client = setup.Factory.Groups.Client;
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "id-alice")], "Bearer"));
+        var caller = (await EntryCaller.ReadAsync(principal, new GroupMembership(client), default))!;
+        var repository = new RecipeRepository(client, StartUpServiceTests.Deletion(client), TimeProvider.System);
+
+        var (entries, _) = await repository.SearchAsync(caller, new RecipeQuery(new EntryQuery(null, false, null, null, null), false), default);
+
+        var entry = entries.Single();
+        Assert.IsTrue(entry.Steps.Count + entry.Ingredients.Count == 0 && entry.Notes == "" && entry.SearchText == "", entry.ToJson());
+    }
 }

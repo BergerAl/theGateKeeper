@@ -37,6 +37,12 @@ export const PlaceView: React.FC<EntryViewProps<PlaceDtoV1>> = props => {
         },
     );
 
+    // After a conflict the place already has the status of the other member, which the next tap replaces.
+    const dialogError = (place: PlaceDtoV1) => actionError && (
+        <EntryProblem error={actionError}>{actionError.current && ` It is now: ${describeStatus(place)}.`}</EntryProblem>
+    );
+    const isDay = day >= '1900-01-01' && day <= today();
+
     const statusOf = (place: PlaceDtoV1) => (
         <Box role="group" aria-label="Status" sx={{ mt: 2, p: 1.5, border: 1, borderColor: 'divider', borderRadius: 1 }}>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
@@ -79,17 +85,19 @@ export const PlaceView: React.FC<EntryViewProps<PlaceDtoV1>> = props => {
                         label="Date"
                         value={day}
                         onChange={event => setDay(event.target.value)}
+                        error={!!day && !isDay}
+                        helperText={day && !isDay && 'Please choose a day from 1900 until today'}
                         slotProps={{ htmlInput: { min: '1900-01-01', max: today() }, inputLabel: { shrink: true } }}
                         sx={{ mt: 1 }}
                     />
-                    {actionError && <EntryProblem error={actionError} />}
+                    {dialogError(place)}
                 </DialogContent>
                 <DialogActions sx={{ flexWrap: 'wrap' }}>
                     {place.visitedOn && <Button disabled={busy} onClick={() => setStatus(place, { visited: true, visitedOn: null })} sx={{ mr: 'auto' }}>Remove date</Button>}
                     <Button onClick={() => setDialog(undefined)}>Cancel</Button>
                     <Button
                         variant="contained"
-                        disabled={busy || day < '1900-01-01' || day > today()}
+                        disabled={busy || !isDay}
                         onClick={() => setStatus(place, { visited: true, visitedOn: day })}
                     >
                         Save
@@ -103,7 +111,7 @@ export const PlaceView: React.FC<EntryViewProps<PlaceDtoV1>> = props => {
                     <DialogContentText>
                         {place.visitedOn && `The date ${formatDay(place.visitedOn)} will be removed${place.groupId ? ` for everyone in ${place.groupName ?? 'the group'}` : ''}.`}
                     </DialogContentText>
-                    {actionError && <EntryProblem error={actionError} />}
+                    {dialogError(place)}
                 </DialogContent>
                 <DialogActions>
                     <Button autoFocus onClick={() => setDialog(undefined)}>Cancel</Button>

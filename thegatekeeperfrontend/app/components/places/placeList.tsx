@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
@@ -13,37 +13,58 @@ import { EntryCard, EntryList, EntryListState, FilterField, ScopeFilter, TagFilt
 import { EntryProblem } from '../entries/entryProblem';
 import { describePlace, describeStatus } from './placeDetails';
 
+const DOUBLE_TAP_MS = 700;
+
 export const noPlaceFilters: PlaceFilters = { search: '', scope: '', tag: '', visited: '', category: '' };
 
 type PlaceListState = EntryListState<PlaceSummaryDtoV1, PlaceFilters>;
 
 const PlaceCard: React.FC<{ place: PlaceSummaryDtoV1, list: PlaceListState, accessToken: string | undefined }> = ({ place, list, accessToken }) => {
-    const [error, setError] = useState<EntryError<PlaceDtoV1>>();
+    const [problem, setProblem] = useState<{ error: EntryError<PlaceDtoV1>, wanted: PlaceStatus, loads: number }>();
     const [busy, setBusy] = useState(false);
     /** The status this card has set, which one tap takes back. */
     const [marked, setMarked] = useState<PlaceStatus>();
     const canUndo = marked?.visited && place.visited && marked.visitedOn === place.visitedOn;
 
+    // Without an answer the list loads again at once. The message goes when that shows the wanted status, or with the load after it.
+    const error = problem && (problem.error.status === undefined
+        ? list.loads <= problem.loads + 1 && !(place.visited === problem.wanted.visited && place.visitedOn === problem.wanted.visitedOn)
+        : list.loads === problem.loads) ? problem.error : undefined;
+
+    // The button loses the focus while it is disabled.
+    const actionRef = useRef<HTMLDivElement>(null);
+    const hadFocus = useRef(false);
+    useEffect(() => {
+        if (busy || !hadFocus.current) return;
+        hadFocus.current = false;
+        if (document.activeElement === document.body) actionRef.current?.querySelector('button')?.focus({ preventScroll: true });
+    }, [busy]);
+
+    const changedAt = useRef(0);
     const setStatus = async (status: PlaceStatus) => {
+        // The second tap of a double tap, which would hit the button that takes the place of the first one.
+        if (Date.now() - changedAt.current < DOUBLE_TAP_MS) return;
+        hadFocus.current = true;
         setBusy(true);
-        setError(undefined);
+        setProblem(undefined);
         try {
             await setPlaceStatus(accessToken, place.id, status, place);
             list.patch(place.id, status);
             setMarked(status);
+            changedAt.current = Date.now();
         } catch (err) {
             const failure = toEntryError<PlaceDtoV1>(err);
             if (failure.current) list.patch(place.id, { visited: failure.current.visited, visitedOn: failure.current.visitedOn });
             // Without an answer it may be stored all the same. After a 404 the place is gone.
             else if (failure.status === undefined || failure.status === 404) list.refresh();
-            setError(failure);
+            setProblem({ error: failure, wanted: status, loads: list.loads });
         }
         setBusy(false);
     };
 
     return (
         <EntryCard entry={place} title={place.name} summary={describePlace(place)}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minHeight: 44, px: 1.5, pb: 0.5 }}>
+            <Box ref={actionRef} sx={{ display: 'flex', alignItems: 'center', gap: 1, minHeight: 44, px: 1.5, pb: 0.5 }}>
                 {place.visited ? <>
                     <CheckCircleIcon color="primary" fontSize="small" />
                     <Typography variant="body2" sx={{ mr: 'auto' }}>{describeStatus(place)}</Typography>

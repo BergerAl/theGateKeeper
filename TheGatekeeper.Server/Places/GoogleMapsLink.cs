@@ -52,7 +52,8 @@ namespace TheGateKeeper.Server.Places
         /// </summary>
         private static bool IsMapsLink(string text, out string link)
         {
-            if (!EntryText.TryReadLink(text, out link))
+            // A second link inside was pasted behind the first one. Nobody can tell where the first one ends.
+            if (!EntryText.TryReadLink(text, out link) || link.LastIndexOf("https://", StringComparison.OrdinalIgnoreCase) > 0 || link.Contains("http://", StringComparison.OrdinalIgnoreCase))
             {
                 return false;
             }

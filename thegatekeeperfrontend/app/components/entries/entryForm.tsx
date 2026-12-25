@@ -47,10 +47,7 @@ export function useEntryForm<E extends Entry, V extends EntryValues>(
 ) {
     const { kind } = type;
     const myGroups = useAppSelector(state => state.groupsSlice.myGroups) ?? noGroups;
-    const [draft] = useState(() => {
-        const stored = loadDraft<V>(kind, entryId, userId);
-        return stored && { ...stored, values: type.withNewKeys(stored.values) };
-    });
+    const [draft] = useState(() => loadDraft(type, entryId, userId));
     const [initial, setInitial] = useState(() => type.toValues(entry));
     const [values, setValues] = useState(() => draft?.values ?? initial);
     /** The entry the input is based on, also when a newer one exists by now. */

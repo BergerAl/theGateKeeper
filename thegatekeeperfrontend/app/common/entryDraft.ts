@@ -84,10 +84,17 @@ export function removeDraft(kind: EntryKind, id: string | undefined) {
     }
 }
 
-export function loadDraft<V extends EntryValues>(kind: EntryKind, id: string | undefined, userId: string): EntryDraft<V> | undefined {
+export function loadDraft<E extends Entry, V extends EntryValues>(type: EntryFormType<E, V>, id: string | undefined, userId: string): EntryDraft<V> | undefined {
     try {
-        const draft = JSON.parse(sessionStorage.getItem(keyOf(kind, id)) ?? 'null') as EntryDraft<V> | null;
-        return draft?.userId === userId ? draft : undefined;
+        const draft = JSON.parse(sessionStorage.getItem(keyOf(type.kind, id)) ?? 'null') as EntryDraft<V> | null;
+        if (draft?.userId !== userId) return undefined;
+        // An older version of the app may have stored other fields. The form needs all of them.
+        const { values } = draft;
+        const isComplete = Object.entries(type.toValues()).every(([field, empty]) => {
+            const value = values[field as keyof V];
+            return typeof value === typeof empty && Array.isArray(value) === Array.isArray(empty);
+        });
+        return isComplete ? { ...draft, values: type.withNewKeys(values) } : undefined;
     } catch {
         return undefined;
     }

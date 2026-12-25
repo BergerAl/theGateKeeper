@@ -5,7 +5,7 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { placeCategories, placeLimits } from '@/store/placeCalls';
 import { PlaceDtoV1 } from '@/types';
-import { pickMapsLink } from '../../common/mapsLinks';
+import { changeMapsLink } from '../../common/mapsLinks';
 import { newLink, placeFormType } from '../../common/placeValues';
 import { EditableRows } from '../entries/editableRows';
 import { EntryForm, EntryFormProps, GroupField, NotesField, TagsField, useEntryForm } from '../entries/entryForm';
@@ -33,7 +33,15 @@ export const PlaceForm: React.FC<EntryFormProps<PlaceDtoV1>> = props => {
                     error={!!problems?.mapsLink}
                     helperText={problems?.mapsLink ?? 'Paste what "Share" in Google Maps gives you. Without a link, the app searches for name and city.'}
                     // Only the link stays of a pasted text.
-                    onChange={event => change({ mapsLink: pickMapsLink(event.target.value) ?? event.target.value })}
+                    onChange={event => change({ mapsLink: changeMapsLink(values.mapsLink, event.target.value) })}
+                    // The line breaks of a pasted text are still there. The field removes them.
+                    onPaste={event => {
+                        const pasted = event.clipboardData.getData('text');
+                        const link = changeMapsLink('', pasted);
+                        if (link === pasted) return;
+                        event.preventDefault();
+                        change({ mapsLink: link });
+                    }}
                     slotProps={{ htmlInput: { inputMode: 'url', autoCapitalize: 'none', autoComplete: 'off' }, inputLabel: { shrink: true } }}
                 />
                 <GroupField form={form} />

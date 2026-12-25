@@ -1,3 +1,6 @@
+using Microsoft.AspNetCore.Http.Metadata;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -534,6 +537,12 @@ public sealed class PlaceEndpointTests
     [DataRow("https://example.com/menu and https://maps.app.goo.gl/AbC123 and https://maps.app.goo.gl/Second", "https://maps.app.goo.gl/AbC123")]
     [DataRow("", null)]
     [DataRow(" \n ", null)]
+    // Pasted behind another link: nobody can tell where the first one ends.
+    [DataRow("https://maps.app.goo.gl/AbC123https://maps.app.goo.gl/NEW999", "")]
+    [DataRow("https://maps.app.goo.gl/AbC123HTTPS://maps.app.goo.gl/NEW999", "")]
+    [DataRow("https://www.google.com/maps/place/Xhttp://example.com", "")]
+    [DataRow("Anker https://maps.app.goo.gl/AbC123https://maps.app.goo.gl/NEW999", "")]
+    [DataRow("https://www.google.com/maps/place/X/data=!6shttps:%2F%2Flh5.example%2Fp", Same)]
     // No Google Maps link.
     [DataRow("Caf\u00E9 Anker, Kiel", "")]
     [DataRow("https://example.com/maps/", "")]
@@ -907,5 +916,41 @@ public sealed class PlaceEndpointTests
         await new StartUpService(client, StartUpServiceTests.NothingToRelease(), NullLogger<StartUpService>.Instance).StartAsync(default);
 
         await places.Indexes.Received(1).CreateOneAsync(Arg.Is<CreateIndexModel<PlaceDaoV1>>(m => m.Options.Name == "groupId"), Arg.Any<CreateOneIndexOptions>(), Arg.Any<CancellationToken>());
+    }
+
+    /// <summary>
+    /// The answer has no such fields, so only the repository shows whether they were read.
+    /// </summary>
+    [TestMethod]
+    public async Task List_DoesNotReadLongContent()
+    {
+        using var setup = new Setup();
+        setup.Places.Add(new PlaceDaoV1 { Id = UnknownId, CreatorId = "id-alice", Notes = "x", SearchText = "x", MapsLink = "x", Links = [new() { Label = "x" }] });
+        var client = setup.Factory.Groups.Client;
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "id-alice")], "Bearer"));
+        var caller = (await EntryCaller.ReadAsync(principal, new GroupMembership(client), default))!;
+        var repository = new PlaceRepository(client, StartUpServiceTests.Deletion(client), TimeProvider.System);
+
+        var (entries, _) = await repository.SearchAsync(caller, new PlaceQuery(new EntryQuery(null, false, null, null, null), null, null), default);
+
+        var entry = entries.Single();
+        Assert.IsTrue(entry.MapsLink is null && entry.Links.Count == 0 && entry.Notes == "" && entry.SearchText == "", entry.ToJson());
+    }
+
+    /// <summary>
+    /// Kestrel enforces it. The test server knows no limit, so this checks that every endpoint declares it.
+    /// </summary>
+    [TestMethod]
+    [DataRow("api/recipes", 6)]
+    [DataRow("api/places", 6)]
+    public void Bodies_AreLimitedToOneMegabyte(string prefix, int count)
+    {
+        using var setup = new Setup();
+        var limits = setup.Factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
+            .Where(e => e.RoutePattern.RawText!.TrimStart('/').StartsWith(prefix, StringComparison.Ordinal))
+            .Select(e => e.Metadata.GetMetadata<IRequestSizeLimitMetadata>()?.MaxRequestBodySize).ToList();
+
+        Assert.AreEqual(count, limits.Count);
+        Assert.IsTrue(limits.All(l => l == 1024 * 1024), string.Join(", ", limits));
     }
 }

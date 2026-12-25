@@ -37,6 +37,8 @@ export function useEntryList<S extends EntrySummary, F extends EntryFilters>(
     const [busy, setBusy] = useState(false);
     const [knownTags, setKnownTags] = useState<string[]>([]);
     const [revision, setRevision] = useState(0);
+    /** How often the list was loaded, to see what is older than that. */
+    const [loads, setLoads] = useState(0);
     const token = useRef(accessToken);
     token.current = accessToken;
     const shown = useRef<{ request: string, count: number }>({ request: '', count: 0 });
@@ -61,6 +63,7 @@ export function useEntryList<S extends EntrySummary, F extends EntryFilters>(
             if (own.signal.aborted) return;
             shown.current.count = entries.length;
             setPage({ entries, hasMore });
+            setLoads(old => old + 1);
             setKnownTags(old => [...new Set([...old, ...entries.flatMap(entry => entry.tags)])].sort((a, b) => a.localeCompare(b)));
         } catch (err) {
             if (own.signal.aborted) return;
@@ -106,6 +109,7 @@ export function useEntryList<S extends EntrySummary, F extends EntryFilters>(
         error,
         busy,
         knownTags,
+        loads,
         retry,
         loadMore: () => { if (page) load(filters, 0, page.entries); },
         refresh,

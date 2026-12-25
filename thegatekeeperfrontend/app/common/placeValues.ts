@@ -3,7 +3,7 @@ import { changePlace, createPlace, placeLimits } from '@/store/placeCalls';
 import { PlaceDtoV1, PlaceInputDtoV1 } from '@/types';
 import { EntryFormType, EntryValues, newKey, ProblemFinder } from './entryDraft';
 import { isLink } from './links';
-import { pickMapsLink } from './mapsLinks';
+import { readMapsLink } from './mapsLinks';
 
 export interface LinkRow { key: number; label: string; link: string }
 
@@ -23,7 +23,7 @@ function toInput(values: PlaceValues, version: number | null): PlaceInputDtoV1 {
         name: values.name,
         city: values.city,
         category: values.category || null,
-        mapsLink: pickMapsLink(values.mapsLink) ?? null,
+        mapsLink: readMapsLink(values.mapsLink) ?? null,
         links: values.links.map(({ label, link }) => ({ label, link: link.trim() })),
         notes: values.notes,
         tags: values.tags,
@@ -55,8 +55,12 @@ export const placeFormType: EntryFormType<PlaceDtoV1, PlaceValues> = {
         if (!values.name.trim()) finder.add('name', 'Please enter a name');
         finder.checkLength('name', values.name, placeLimits.name);
         finder.checkLength('city', values.city, placeLimits.city);
-        const mapsLink = pickMapsLink(values.mapsLink);
-        if (values.mapsLink.trim() && !mapsLink) finder.add('mapsLink', 'There is no Google Maps link that starts with https://. Other links belong to "Further links".');
+        const mapsLink = readMapsLink(values.mapsLink);
+        if (values.mapsLink.trim() && !mapsLink) {
+            finder.add('mapsLink', /https:\/\/.*(\s|https?:\/\/)/i.test(values.mapsLink.trim())
+                ? 'There is more than a link here. Please leave only the Google Maps link.'
+                : 'There is no Google Maps link that starts with https://. Other links belong to "Further links".');
+        }
         finder.checkLength('mapsLink', mapsLink ?? '', entryLimits.link);
         for (const { key, label, link } of values.links) {
             if ((label.trim() || link.trim()) && !isLink(link.trim())) finder.add(`link-${key}`, 'Please enter a complete address that starts with https://');
