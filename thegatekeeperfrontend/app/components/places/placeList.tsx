@@ -31,6 +31,10 @@ const PlaceCard: React.FC<{ place: PlaceSummaryDtoV1, list: PlaceListState, acce
         ? list.loads <= problem.loads + 1 && !(place.visited === problem.wanted.visited && place.visitedOn === problem.wanted.visitedOn)
         : list.loads === problem.loads) ? problem.error : undefined;
 
+    /** The current number, also in a call that started before the last load. */
+    const loads = useRef(list.loads);
+    loads.current = list.loads;
+
     // The button loses the focus while it is disabled.
     const actionRef = useRef<HTMLDivElement>(null);
     const hadFocus = useRef(false);
@@ -40,10 +44,10 @@ const PlaceCard: React.FC<{ place: PlaceSummaryDtoV1, list: PlaceListState, acce
         if (document.activeElement === document.body) actionRef.current?.querySelector('button')?.focus({ preventScroll: true });
     }, [busy]);
 
-    const changedAt = useRef(0);
+    const changedAt = useRef(-Infinity);
     const setStatus = async (status: PlaceStatus) => {
         // The second tap of a double tap, which would hit the button that takes the place of the first one.
-        if (Date.now() - changedAt.current < DOUBLE_TAP_MS) return;
+        if (performance.now() - changedAt.current < DOUBLE_TAP_MS) return;
         hadFocus.current = true;
         setBusy(true);
         setProblem(undefined);
@@ -51,13 +55,13 @@ const PlaceCard: React.FC<{ place: PlaceSummaryDtoV1, list: PlaceListState, acce
             await setPlaceStatus(accessToken, place.id, status, place);
             list.patch(place.id, status);
             setMarked(status);
-            changedAt.current = Date.now();
+            changedAt.current = performance.now();
         } catch (err) {
             const failure = toEntryError<PlaceDtoV1>(err);
             if (failure.current) list.patch(place.id, { visited: failure.current.visited, visitedOn: failure.current.visitedOn });
             // Without an answer it may be stored all the same. After a 404 the place is gone.
             else if (failure.status === undefined || failure.status === 404) list.refresh();
-            setProblem({ error: failure, wanted: status, loads: list.loads });
+            setProblem({ error: failure, wanted: status, loads: loads.current });
         }
         setBusy(false);
     };
