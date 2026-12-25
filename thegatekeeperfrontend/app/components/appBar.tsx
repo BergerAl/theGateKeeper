@@ -39,7 +39,7 @@ function ResponsiveAppBar() {
     const [anchorEl, setAnchorEl] = React.useState<null | HTMLElement>(null);
     const auth = useAuth();
     const accessToken = auth.user?.access_token;
-    const { isSubscribed, isLoading: pushLoading, error: pushError, subscribe, unsubscribe } = usePushNotifications(accessToken);
+    const { isSubscribed, isLoading: pushLoading, error: pushError, subscribe, unsubscribe } = usePushNotifications(accessToken, auth.isAuthenticated ? auth.user?.profile.sub : undefined);
     const [pushErrorOpen, setPushErrorOpen] = React.useState(false);
     const [installPrompt, setInstallPrompt] = React.useState<Event & { prompt: () => Promise<void> } | null>(null);
 
@@ -250,7 +250,8 @@ function ResponsiveAppBar() {
                                     color="inherit"
                                 >
                                     <AccountCircle />
-                                    <Typography>{username}</Typography>
+                                    {/* Between these widths there is only room for a short name next to all entries. */}
+                                    <Typography title={username} noWrap={canUseCollections} sx={canUseCollections ? { maxWidth: { md: '6.5rem', lg: 'none' } } : undefined}>{username}</Typography>
                                 </IconButton>
                                 <Menu
                                     id="menu-appbar"

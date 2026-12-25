@@ -245,6 +245,11 @@ namespace TheGateKeeper.Server.Logging
         public static void KeycloakUsersUnavailable(this ILogger logger, Exception ex) => s_keycloakUsersUnavailable(logger, ex);
         public static void VoteTargetUnavailable(this ILogger logger, Exception ex) => s_voteTargetUnavailable(logger, ex);
 
+        private static readonly Action<ILogger, string, Exception?> s_keycloakRolesUnavailable =
+            LoggerMessage.Define<string>(LogLevel.Error, new EventId(1205, nameof(KeycloakRolesUnavailable)), "Could not read the roles of user {UserId} from Keycloak");
+
+        public static void KeycloakRolesUnavailable(this ILogger logger, string userId, Exception ex) => s_keycloakRolesUnavailable(logger, userId, ex);
+
         private static readonly Action<ILogger, Exception?> s_signingKeysUnavailable =
             LoggerMessage.Define(LogLevel.Error, new EventId(1203, nameof(SigningKeysUnavailable)), "The signing keys cannot be read from Keycloak, every login is refused");
         private static readonly Action<ILogger, Exception?> s_loginsWorkAgain =

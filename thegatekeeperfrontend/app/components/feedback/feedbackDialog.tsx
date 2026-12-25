@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { useAuth } from 'react-oidc-context';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -33,6 +34,9 @@ function findProblems({ title, description }: FeedbackValues): EntryProblems | u
     return finder.result;
 }
 
+const FORM_STEP = 'feedbackForm';
+const isFormStep = () => !!window.history.state?.[FORM_STEP];
+
 /** The form for a report. It is part of every page and keeps what was typed when it closes. */
 const Form: React.FC<{ userId: string, accessToken: string | undefined }> = ({ userId, accessToken }) => {
     const dispatch = useAppDispatch();
@@ -50,6 +54,8 @@ const Form: React.FC<{ userId: string, accessToken: string | undefined }> = ({ u
     const [busy, setBusy] = useState(false);
     const [isSent, setIsSent] = useState(false);
     const formRef = useRef<HTMLFormElement>(null);
+    const pathname = usePathname();
+    const reopenOn = useRef(draft?.reopenOn);
 
     // The page keeps its name while the dialog fades out.
     const lastPage = useRef('');
@@ -60,16 +66,25 @@ const Form: React.FC<{ userId: string, accessToken: string | undefined }> = ({ u
     useEffect(() => saveFeedbackDraft(isEmpty ? undefined : { userId, values }), [isEmpty, userId, values]);
 
     useEffect(() => {
-        if (draft?.reopenOn !== undefined) dispatch(openFeedbackForm(draft.reopenOn));
-    }, [dispatch, draft]);
+        // After a login the app first shows the start page and then returns.
+        if (reopenOn.current !== pathname) return;
+        reopenOn.current = undefined;
+        dispatch(openFeedbackForm(pathname));
+    }, [dispatch, pathname]);
 
-    // The back button of a phone changes the page below. The input stays for the next time.
+    // The open form has its own step in the history, with the address of the page below. So the back button of a phone
+    // closes the form and nothing else, also over an unsaved recipe, whose guard only looks at the address.
     useEffect(() => {
-        if (!isOpen) return;
-        const close = () => dispatch(closeFeedbackForm());
-        window.addEventListener('popstate', close);
-        return () => window.removeEventListener('popstate', close);
-    }, [dispatch, isOpen]);
+        const follow = () => dispatch(isFormStep() ? openFeedbackForm(window.location.pathname) : closeFeedbackForm());
+        // A reload with the open form.
+        if (isFormStep()) follow();
+        window.addEventListener('popstate', follow);
+        return () => window.removeEventListener('popstate', follow);
+    }, [dispatch]);
+
+    useEffect(() => {
+        if (isOpen && !isFormStep()) window.history.pushState({ ...window.history.state, [FORM_STEP]: true }, '', window.location.href);
+    }, [isOpen]);
 
     useEffect(() => {
         if (problems) formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
@@ -80,7 +95,16 @@ const Form: React.FC<{ userId: string, accessToken: string | undefined }> = ({ u
         setProblems(undefined);
     };
 
-    const close = () => dispatch(closeFeedbackForm());
+    const close = () => {
+        if (isFormStep()) window.history.back();
+        else dispatch(closeFeedbackForm());
+    };
+
+    /** The page of the reports takes the place of the form in the history, unless unsaved input below asks first. */
+    const followLink = (event: React.MouseEvent) => {
+        if (event.defaultPrevented) close();
+        else if (!(event.ctrlKey || event.metaKey || event.shiftKey)) dispatch(closeFeedbackForm());
+    };
 
     const send = async (event: React.FormEvent) => {
         event.preventDefault();
@@ -123,7 +147,7 @@ const Form: React.FC<{ userId: string, accessToken: string | undefined }> = ({ u
                     <Alert severity="success">Your report was sent. You find it and the answer on the feedback page.</Alert>
                 </DialogContent>
                 <DialogActions>
-                    <Button component={Link} href={feedbackPath} onClick={close} sx={{ minHeight: 44 }}>Reports</Button>
+                    <Button component={Link} href={feedbackPath} replace onClick={followLink} sx={{ minHeight: 44 }}>Reports</Button>
                     <Button variant="contained" autoFocus onClick={close} sx={{ minHeight: 44 }}>Close</Button>
                 </DialogActions>
             </> : (
@@ -178,11 +202,11 @@ const Form: React.FC<{ userId: string, accessToken: string | undefined }> = ({ u
                             Only you and the admin can see your report.
                         </Typography>
                         {error && (
-                            <EntryProblem error={error} beforeLogin={() => saveFeedbackDraft({ userId, values, reopenOn: page })}> Your input is still here.</EntryProblem>
+                            <EntryProblem error={error} beforeLogin={() => saveFeedbackDraft({ userId, values, reopenOn: pathname })}> Your input is still here.</EntryProblem>
                         )}
                     </DialogContent>
                     <DialogActions sx={{ px: 3, pb: 2, flexWrap: 'wrap' }}>
-                        <Button component={Link} href={feedbackPath} onClick={close} sx={{ mr: 'auto', minHeight: 44 }}>Reports</Button>
+                        <Button component={Link} href={feedbackPath} replace onClick={followLink} sx={{ mr: 'auto', minHeight: 44 }}>Reports</Button>
                         <Button onClick={close} sx={{ minHeight: 44 }}>Close</Button>
                         <Button type="submit" variant="contained" disabled={busy} sx={{ minHeight: 44 }}>{busy ? 'Sending…' : 'Send'}</Button>
                     </DialogActions>

@@ -943,7 +943,7 @@ public sealed class PlaceEndpointTests
     [TestMethod]
     [DataRow("api/recipes", 6)]
     [DataRow("api/places", 6)]
-    [DataRow("api/feedback", 6)]
+    [DataRow("api/feedback", 5)]
     public void Bodies_AreLimitedToOneMegabyte(string prefix, int count)
     {
         using var setup = new Setup();

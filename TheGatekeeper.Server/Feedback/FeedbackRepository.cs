@@ -20,9 +20,6 @@ namespace TheGateKeeper.Server.Feedback
         /// <returns>The report, or how long the user has to wait after <see cref="FeedbackRepository.MaxPerHour"/> reports.</returns>
         Task<(FeedbackDaoV1? Report, TimeSpan Wait)> CreateAsync(string creatorId, FeedbackDaoV1 content, CancellationToken cancellationToken);
 
-        /// <returns>The report only when this user sent it.</returns>
-        Task<FeedbackDaoV1?> FindOwnAsync(string creatorId, string id, CancellationToken cancellationToken);
-
         /// <param name="before">The id of the last report of the previous page.</param>
         /// <returns>One page of the reports of this user, the newest first.</returns>
         Task<(IReadOnlyList<FeedbackDaoV1> Reports, bool HasMore)> GetOwnAsync(string creatorId, string? before, CancellationToken cancellationToken);
@@ -35,8 +32,9 @@ namespace TheGateKeeper.Server.Feedback
         /// <summary>
         /// For the admin only. Changes a report only when it still has the version the change is based on.
         /// </summary>
-        /// <returns>The report as stored, also when the change is outdated, and whether it has a new answer.</returns>
-        Task<(FeedbackChange Change, FeedbackDaoV1? Report, bool HasNewAnswer)> DecideAsync(string id, long version, string status, string answer, CancellationToken cancellationToken);
+        /// <returns>The report as stored, also when the change is outdated, and whether the sender still has to be told about
+        /// the answer. This is true only once per answer, also when the same change is sent again after a failure.</returns>
+        Task<(FeedbackChange Change, FeedbackDaoV1? Report, bool MustAnnounce)> DecideAsync(string id, long version, string status, string answer, CancellationToken cancellationToken);
 
         /// <summary>
         /// For the admin only.
@@ -85,7 +83,8 @@ namespace TheGateKeeper.Server.Feedback
                 content.Id = ObjectId.GenerateNewId().ToString();
                 content.CreatorId = creatorId;
                 content.CreatedAt = content.UpdatedAt = now;
-                await _collection.InsertOneAsync(content, cancellationToken: cancellationToken).ConfigureAwait(false);
+                // Not cancelled when the sender leaves: it could be stored all the same, without a message to the admin.
+                await _collection.InsertOneAsync(content, cancellationToken: CancellationToken.None).ConfigureAwait(false);
                 return (content, default);
             }
             finally
@@ -93,12 +92,6 @@ namespace TheGateKeeper.Server.Feedback
                 sender.Release();
             }
         }
-
-        public async Task<FeedbackDaoV1?> FindOwnAsync(string creatorId, string id, CancellationToken cancellationToken) =>
-            EntryAccess.IsId(id)
-                ? await _collection.Find(s_filter.And(s_filter.Eq(r => r.Id, id), s_filter.Eq(r => r.CreatorId, creatorId)))
-                    .FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false)
-                : null;
 
         public Task<(IReadOnlyList<FeedbackDaoV1> Reports, bool HasMore)> GetOwnAsync(string creatorId, string? before, CancellationToken cancellationToken) =>
             GetPageAsync(s_filter.Eq(r => r.CreatorId, creatorId), before, cancellationToken);
@@ -130,7 +123,7 @@ namespace TheGateKeeper.Server.Feedback
             return (found.Take(EntrySearch.PageSize).ToList(), found.Count > EntrySearch.PageSize);
         }
 
-        public async Task<(FeedbackChange Change, FeedbackDaoV1? Report, bool HasNewAnswer)> DecideAsync(string id, long version, string status, string answer, CancellationToken cancellationToken)
+        public async Task<(FeedbackChange Change, FeedbackDaoV1? Report, bool MustAnnounce)> DecideAsync(string id, long version, string status, string answer, CancellationToken cancellationToken)
         {
             if (!EntryAccess.IsId(id))
             {
@@ -140,14 +133,20 @@ namespace TheGateKeeper.Server.Feedback
             var before = await FindAsync(id, cancellationToken).ConfigureAwait(false);
             if (before?.Version == version)
             {
+                var update = Builders<FeedbackDaoV1>.Update.Set(r => r.Status, status).Set(r => r.Answer, answer).Set(r => r.UpdatedAt, UtcNow).Inc(r => r.Version, 1);
+                if (answer != before.Answer)
+                {
+                    update = update.Set(r => r.IsAnswerUnannounced, answer.Length > 0);
+                }
+                // Not cancelled when the admin leaves, for the same reason as a new report.
                 var changed = await _collection.FindOneAndUpdateAsync(
                     s_filter.And(s_filter.Eq(r => r.Id, id), s_filter.Eq(r => r.Version, version)),
-                    Builders<FeedbackDaoV1>.Update.Set(r => r.Status, status).Set(r => r.Answer, answer).Set(r => r.UpdatedAt, UtcNow).Inc(r => r.Version, 1),
+                    update,
                     new FindOneAndUpdateOptions<FeedbackDaoV1> { ReturnDocument = ReturnDocument.After },
-                    cancellationToken).ConfigureAwait(false);
+                    CancellationToken.None).ConfigureAwait(false);
                 if (changed is not null)
                 {
-                    return (FeedbackChange.Done, changed, answer.Length > 0 && answer != before.Answer);
+                    return (FeedbackChange.Done, changed, await TakeAnnouncementAsync(changed).ConfigureAwait(false));
                 }
                 before = await FindAsync(id, cancellationToken).ConfigureAwait(false);
             }
@@ -156,9 +155,24 @@ namespace TheGateKeeper.Server.Feedback
             {
                 null => (FeedbackChange.NotFound, null, false),
                 // Sent again after a lost answer.
-                _ when before.Status == status && before.Answer == answer => (FeedbackChange.Done, before, false),
+                _ when before.Status == status && before.Answer == answer => (FeedbackChange.Done, before, await TakeAnnouncementAsync(before).ConfigureAwait(false)),
                 _ => (FeedbackChange.Outdated, before, false),
             };
+        }
+
+        /// <returns>True for exactly one caller per answer.</returns>
+        private async Task<bool> TakeAnnouncementAsync(FeedbackDaoV1 report)
+        {
+            if (!report.IsAnswerUnannounced)
+            {
+                return false;
+            }
+
+            var result = await _collection.UpdateOneAsync(
+                s_filter.And(s_filter.Eq(r => r.Id, report.Id), s_filter.Eq(r => r.IsAnswerUnannounced, true)),
+                Builders<FeedbackDaoV1>.Update.Set(r => r.IsAnswerUnannounced, false),
+                cancellationToken: CancellationToken.None).ConfigureAwait(false);
+            return result.MatchedCount == 1;
         }
 
         private async Task<FeedbackDaoV1?> FindAsync(string id, CancellationToken cancellationToken) =>

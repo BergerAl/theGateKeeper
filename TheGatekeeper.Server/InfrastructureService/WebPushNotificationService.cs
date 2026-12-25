@@ -11,6 +11,12 @@ namespace TheGateKeeper.Server.InfrastructureService
     {
         Task SaveSubscriptionAsync(string userId, string endpoint, string p256dh, string auth);
         Task RemoveSubscriptionAsync(string userId);
+
+        /// <summary>
+        /// For a browser that was subscribed before this user logged in. Its messages no longer go to anybody else. They go
+        /// to this user, unless they have subscribed another device.
+        /// </summary>
+        Task ClaimSubscriptionAsync(string userId, string endpoint, string p256dh, string auth);
         Task SendNotificationToAllAsync(string title, string body, string? icon = null);
 
         /// <summary>
@@ -65,6 +71,29 @@ namespace TheGateKeeper.Server.InfrastructureService
             };
             var options = new ReplaceOptions { IsUpsert = true };
             await _subscriptions.ReplaceOneAsync(filter, replacement, options).ConfigureAwait(false);
+            await RemoveOthersAsync(userId, endpoint).ConfigureAwait(false);
+        }
+
+        public async Task ClaimSubscriptionAsync(string userId, string endpoint, string p256dh, string auth)
+        {
+            var own = Builders<PushSubscriptionDaoV1>.Filter.Eq(s => s.UserId, userId);
+            if (await _subscriptions.Find(own).FirstOrDefaultAsync().ConfigureAwait(false) is null)
+            {
+                await SaveSubscriptionAsync(userId, endpoint, p256dh, auth).ConfigureAwait(false);
+            }
+            else
+            {
+                await RemoveOthersAsync(userId, endpoint).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// A browser has one subscription, whoever is logged in there.
+        /// </summary>
+        private Task RemoveOthersAsync(string userId, string endpoint)
+        {
+            var filter = Builders<PushSubscriptionDaoV1>.Filter;
+            return _subscriptions.DeleteManyAsync(filter.And(filter.Eq(s => s.Endpoint, endpoint), filter.Ne(s => s.UserId, userId)));
         }
 
         public async Task RemoveSubscriptionAsync(string userId)

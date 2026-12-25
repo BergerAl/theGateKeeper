@@ -48,7 +48,9 @@ async function openMessage(url) {
         return open.focus();
     }
     // The login belongs to one window, so an open one goes to the page instead of a new one, which would ask for the login.
-    const other = address && clientList.find((client) => 'navigate' in client);
+    // The admin page has forms whose input is lost when the page changes, so it only comes to the front.
+    const isAdminPage = (client) => new URL(client.url).pathname.startsWith('/admin');
+    const other = address && clientList.find((client) => 'navigate' in client && !isAdminPage(client));
     if (other) {
         try {
             await other.focus();
@@ -56,6 +58,10 @@ async function openMessage(url) {
         } catch (e) {
             console.warn('The open window could not go to the page', e);
         }
+    }
+    const adminPage = clientList.find((client) => isAdminPage(client) && 'focus' in client);
+    if (!other && adminPage) {
+        return adminPage.focus();
     }
     if (clients.openWindow) {
         return clients.openWindow(address ? address.href : '/');

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { domainUrlPrefix } from '@/store/backEndCalls';
 
 const STORAGE_KEY = 'push_subscribed';
@@ -19,7 +19,19 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
     return outputArray;
 }
 
-export function usePushNotifications(accessToken: string | undefined) {
+function sendSubscription(path: string, subscription: PushSubscription, accessToken: string | undefined): Promise<Response> {
+    const { endpoint, keys } = subscription.toJSON();
+    return fetch(`${domainUrlPrefix()}/api/notifications/${path}`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ endpoint, p256dh: keys?.p256dh, auth: keys?.auth }),
+    });
+}
+
+export function usePushNotifications(accessToken: string | undefined, userId: string | undefined) {
     const [isSubscribed, setIsSubscribed] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -34,6 +46,17 @@ export function usePushNotifications(accessToken: string | undefined) {
             });
         }).catch(() => { /* sw registration failed silently on mount */ });
     }, []);
+
+    // The browser keeps its subscription when somebody else logs in. The backend decides whose it is from then on.
+    const token = useRef(accessToken);
+    token.current = accessToken;
+    useEffect(() => {
+        if (!userId || !('serviceWorker' in navigator) || !('PushManager' in window)) return;
+        navigator.serviceWorker.register('/sw.js')
+            .then(reg => reg.pushManager.getSubscription())
+            .then(subscription => subscription && sendSubscription('claim', subscription, token.current))
+            .catch(() => { /* tried again the next time the app opens */ });
+    }, [userId]);
 
     const subscribe = useCallback(() => {
         if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
@@ -71,19 +94,7 @@ export function usePushNotifications(accessToken: string | undefined) {
             });
 
             // 5. Send subscription to backend
-            const subJson = subscription.toJSON();
-            const res = await fetch(`${domainUrlPrefix()}/api/notifications/subscribe`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    Authorization: `Bearer ${accessToken}`,
-                },
-                body: JSON.stringify({
-                    endpoint: subJson.endpoint,
-                    p256dh: subJson.keys?.p256dh,
-                    auth: subJson.keys?.auth,
-                }),
-            });
+            const res = await sendSubscription('subscribe', subscription, accessToken);
 
             if (!res.ok) throw new Error(`Failed to save subscription (HTTP ${res.status}).`);
             setIsSubscribed(true);

@@ -27,6 +27,10 @@ namespace TheGateKeeper.Server.Endpoints
                 .RequireAuthorization()
                 .WithName("Subscribe");
 
+            group.MapPost("claim", ClaimAsync)
+                .RequireAuthorization()
+                .WithName("ClaimSubscription");
+
             group.MapDelete("unsubscribe", UnsubscribeAsync)
                 .RequireAuthorization()
                 .WithName("Unsubscribe");
@@ -49,11 +53,7 @@ namespace TheGateKeeper.Server.Endpoints
                 return Results.Unauthorized();
             }
 
-            if (string.IsNullOrWhiteSpace(request.Endpoint)
-                || string.IsNullOrWhiteSpace(request.P256DH)
-                || string.IsNullOrWhiteSpace(request.Auth)
-                || !Uri.TryCreate(request.Endpoint, UriKind.Absolute, out var endpointUri)
-                || endpointUri.Scheme != Uri.UriSchemeHttps)
+            if (!IsValid(request))
             {
                 return Results.BadRequest("Invalid subscription data.");
             }
@@ -61,6 +61,33 @@ namespace TheGateKeeper.Server.Endpoints
             await pushService.SaveSubscriptionAsync(userId, request.Endpoint, request.P256DH, request.Auth).ConfigureAwait(false);
             return Results.Created("/api/notifications/subscribe", null);
         }
+
+        /// <summary>
+        /// Takes over the push subscription of a browser that somebody else used before.
+        /// </summary>
+        internal static async Task<IResult> ClaimAsync([FromBody] SubscribeRequest request, ClaimsPrincipal user, IWebPushNotificationService pushService)
+        {
+            var userId = KeycloakClaims.GetSubject(user);
+            if (string.IsNullOrWhiteSpace(userId))
+            {
+                return Results.Unauthorized();
+            }
+
+            if (!IsValid(request))
+            {
+                return Results.BadRequest("Invalid subscription data.");
+            }
+
+            await pushService.ClaimSubscriptionAsync(userId, request.Endpoint, request.P256DH, request.Auth).ConfigureAwait(false);
+            return Results.NoContent();
+        }
+
+        private static bool IsValid(SubscribeRequest request) =>
+            !string.IsNullOrWhiteSpace(request.Endpoint)
+            && !string.IsNullOrWhiteSpace(request.P256DH)
+            && !string.IsNullOrWhiteSpace(request.Auth)
+            && Uri.TryCreate(request.Endpoint, UriKind.Absolute, out var endpointUri)
+            && endpointUri.Scheme == Uri.UriSchemeHttps;
 
         /// <summary>
         /// Removes the push subscription of the calling user.

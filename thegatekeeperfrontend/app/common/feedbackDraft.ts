@@ -1,4 +1,5 @@
 import { feedbackLimits } from '@/store/feedbackCalls';
+import { AdminFeedbackDtoV1 } from '@/types';
 import { appRoutes, normalizePath } from './routes';
 
 /** What the form holds, as typed. */
@@ -17,12 +18,16 @@ export interface FeedbackDraft {
     reopenOn?: string;
 }
 
-/** What the admin has typed about one report. `version` is the version of the report it is based on. */
+/**
+ * What the admin has typed about one report. `version` is the version of the report it is based on. `item` is the
+ * report as last seen, to show the input also when the report is not in the list any more.
+ */
 export interface AnswerDraft {
     userId: string;
     version: number;
     status: string;
     answer: string;
+    item: AdminFeedbackDtoV1;
 }
 
 const FORM_KEY = 'feedback-draft';
@@ -56,13 +61,23 @@ export const loadFeedbackDraft = (userId: string) => load<FeedbackDraft>(FORM_KE
 
 export const saveAnswerDraft = (reportId: string, draft: AnswerDraft | undefined) => save(ANSWER_KEY + reportId, draft);
 export const loadAnswerDraft = (reportId: string, userId: string) => load<AnswerDraft>(ANSWER_KEY + reportId, userId, draft =>
-    typeof draft.version === 'number' && typeof draft.status === 'string' && typeof draft.answer === 'string');
+    typeof draft.version === 'number' && typeof draft.status === 'string' && typeof draft.answer === 'string' && typeof draft.item?.report?.id === 'string');
+
+/** The reports this user has unsaved input for. */
+export function loadUnsavedItems(userId: string): AdminFeedbackDtoV1[] {
+    try {
+        return Object.keys(sessionStorage).filter(key => key.startsWith(ANSWER_KEY))
+            .flatMap(key => loadAnswerDraft(key.slice(ANSWER_KEY.length), userId)?.item ?? []);
+    } catch {
+        return [];
+    }
+}
 
 /**
  * The page as it is sent: only the path. Search words, the ids of recipes and places and the login code are in the
  * part of the address behind it, which stays here. The backend drops the same.
  */
-export const reportedPage = (pathname: string) => pathname.length <= feedbackLimits.page && /^\/(?:[\w-]+\/?)*$/.test(pathname) ? pathname : '';
+export const reportedPage = (pathname: string) => pathname.length <= feedbackLimits.page && /^\/(?:[\w-]+\/)*[\w-]*$/.test(pathname) ? pathname : '';
 
 export const reportedBrowser = () => navigator.userAgent.slice(0, feedbackLimits.browser);
 

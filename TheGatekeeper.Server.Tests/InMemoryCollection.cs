@@ -32,6 +32,11 @@ internal sealed class InMemoryCollection<T> where T : class
     public Func<string, Task>? Before { get; set; }
 
     /// <summary>
+    /// Runs after a call was applied. Throwing here is a lost answer of the database.
+    /// </summary>
+    public Action<string>? After { get; set; }
+
+    /// <summary>
     /// The last rendered filter.
     /// </summary>
     public BsonDocument? LastFilter { get; private set; }
@@ -56,7 +61,7 @@ internal sealed class InMemoryCollection<T> where T : class
                 _checkUnique?.Invoke(document, _documents);
                 _documents.Add(document);
                 return true;
-            }));
+            }, call.Arg<CancellationToken>()));
         collection.DeleteOneAsync(Arg.Any<FilterDefinition<T>>(), Arg.Any<CancellationToken>())
             .Returns(call => Run<DeleteResult>("Delete", () =>
             {
@@ -82,6 +87,24 @@ internal sealed class InMemoryCollection<T> where T : class
                 }
                 Apply(found, call.Arg<UpdateDefinition<T>>());
                 return BsonSerializer.Deserialize<T>(found);
+            }, call.Arg<CancellationToken>()));
+        collection.ReplaceOneAsync(Arg.Any<FilterDefinition<T>>(), Arg.Any<T>(), Arg.Any<ReplaceOptions>(), Arg.Any<CancellationToken>())
+            .Returns(call => Run<ReplaceOneResult>("Replace", () =>
+            {
+                var found = Matching(call.Arg<FilterDefinition<T>>()).Take(1).ToList();
+                found.ForEach(d => _documents.Remove(d));
+                if (found.Count == 1 || call.Arg<ReplaceOptions>()?.IsUpsert == true)
+                {
+                    _documents.Add(call.Arg<T>().ToBsonDocument());
+                }
+                return new ReplaceOneResult.Acknowledged(found.Count, null, null);
+            }));
+        collection.DeleteManyAsync(Arg.Any<FilterDefinition<T>>(), Arg.Any<CancellationToken>())
+            .Returns(call => Run<DeleteResult>("DeleteMany", () =>
+            {
+                var found = Matching(call.Arg<FilterDefinition<T>>());
+                found.ForEach(d => _documents.Remove(d));
+                return new DeleteResult.Acknowledged(found.Count);
             }));
     }
 
@@ -102,17 +125,22 @@ internal sealed class InMemoryCollection<T> where T : class
     }
 
     // Leaves the caller's thread first, so that concurrent requests really interleave between two calls.
-    private async Task<TResult> Run<TResult>(string method, Func<TResult> operation)
+    private async Task<TResult> Run<TResult>(string method, Func<TResult> operation, CancellationToken cancellationToken = default)
     {
         await Task.Yield();
         if (Before is { } before)
         {
             await before(method);
         }
+        TResult result;
         lock (_lock)
         {
-            return Failure is null ? operation() : throw Failure;
+            result = Failure is null ? operation() : throw Failure;
         }
+        After?.Invoke(method);
+        // The worst moment to cancel: the change is stored, but the caller does not learn it.
+        cancellationToken.ThrowIfCancellationRequested();
+        return result;
     }
 
     private static RenderArgs<T> Args() => new(BsonSerializer.LookupSerializer<T>(), BsonSerializer.SerializerRegistry);

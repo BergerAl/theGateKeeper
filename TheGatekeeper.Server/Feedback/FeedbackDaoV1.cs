@@ -24,6 +24,11 @@ namespace TheGateKeeper.Server.Feedback
         public string Browser { get; set; } = "";
         public string Status { get; set; } = FeedbackInput.NewStatus;
         public string Answer { get; set; } = "";
+
+        /// <summary>
+        /// The sender has not been told about the answer yet.
+        /// </summary>
+        public bool IsAnswerUnannounced { get; set; }
         public long Version { get; set; } = 1;
         public DateTime CreatedAt { get; set; }
         public DateTime UpdatedAt { get; set; }

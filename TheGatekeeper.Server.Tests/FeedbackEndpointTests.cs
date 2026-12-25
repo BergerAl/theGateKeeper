@@ -143,7 +143,6 @@ public sealed class FeedbackEndpointTests
     [TestMethod]
     [DataRow("POST", "", 401, 401, 201, 201, 201)]
     [DataRow("GET", "/mine", 401, 401, 200, 200, 200)]
-    [DataRow("GET", "/{id}", 401, 401, 404, 200, 404)]
     [DataRow("GET", "", 401, 401, 403, 403, 200)]
     [DataRow("PUT", "/{id}", 401, 401, 403, 403, 200)]
     [DataRow("DELETE", "/{id}", 401, 401, 403, 403, 204)]
@@ -183,7 +182,7 @@ public sealed class FeedbackEndpointTests
         var foreign = setup.Add("bob");
         foreach (var id in new[] { UnknownId, foreign, "not-an-id", "%7B%22$ne%22:null%7D", new string('a', 500) })
         {
-            Assert.AreEqual((HttpStatusCode.NotFound, NotFoundBody), await SendAsync(setup.Alice, "GET", $"/{id}"), id);
+            Assert.AreEqual(HttpStatusCode.MethodNotAllowed, (await SendAsync(setup.Alice, "GET", $"/{id}")).Status, id);
             Assert.AreEqual(HttpStatusCode.Forbidden, (await SendAsync(setup.Alice, "PUT", $"/{id}", Decision())).Status, id);
             Assert.AreEqual(HttpStatusCode.Forbidden, (await SendAsync(setup.Alice, "DELETE", $"/{id}")).Status, id);
             if (id != foreign)
@@ -460,6 +459,85 @@ public sealed class FeedbackEndpointTests
     }
 
     [TestMethod]
+    public async Task KeycloakThatHangs_IsNotAskedAgainAtOnce()
+    {
+        using var setup = new Setup();
+        var id = setup.Add("alice");
+        setup.Factory.Keycloak.GetUsersAsync(Arg.Any<CancellationToken>()).Returns<IReadOnlyList<KeycloakUser>>(_ => throw new HttpRequestException("down"));
+
+        for (var version = 1; version < 4; version++)
+        {
+            Assert.AreEqual(HttpStatusCode.OK, (await SendAsync(setup.Admin, "GET", "")).Status);
+            Assert.AreEqual(HttpStatusCode.OK, (await SendAsync(setup.Admin, "PUT", $"/{id}", Decision(answer: $"{version}", version: version))).Status);
+        }
+
+        await setup.Factory.Keycloak.Received(1).GetUsersAsync(Arg.Any<CancellationToken>());
+    }
+
+    [TestMethod]
+    [DataRow("Insert")]
+    [DataRow("FindOneAndUpdate")]
+    public async Task ClientGoneDuringTheWrite_TheMessageIsStillSent(string write)
+    {
+        using var setup = new Setup();
+        var sent = setup.CollectPushes("id-admin", "id-alice");
+        var id = setup.Add("alice");
+        using var gone = new CancellationTokenSource();
+        setup.Reports.Before = async method =>
+        {
+            if (method == write)
+            {
+                await gone.CancelAsync();
+                await Task.Delay(300);
+            }
+        };
+
+        using var request = write == "Insert"
+            ? new HttpRequestMessage(HttpMethod.Post, "/api/feedback") { Content = JsonContent.Create(Body()) }
+            : new HttpRequestMessage(HttpMethod.Put, $"/api/feedback/{id}") { Content = JsonContent.Create(Decision()) };
+        await Assert.ThrowsAsync<OperationCanceledException>(() => (write == "Insert" ? setup.Alice : setup.Admin).SendAsync(request, gone.Token));
+
+        Assert.AreEqual(1, (await WaitForPushesAsync(sent, 1)).Length);
+    }
+
+    [TestMethod]
+    [DataRow("FindOneAndUpdate")]
+    [DataRow("Update")]
+    public async Task LostDatabaseAnswer_SavingAgainSendsTheMessageOnce(string failing)
+    {
+        using var setup = new Setup();
+        var sent = setup.CollectPushes("id-alice");
+        var id = setup.Add("alice");
+        var isLost = false;
+        setup.Reports.After = method =>
+        {
+            if (failing == "FindOneAndUpdate" && method == failing && !isLost)
+            {
+                isLost = true;
+                throw new MongoException("no answer");
+            }
+        };
+        setup.Reports.Before = method =>
+        {
+            // Before the message is marked as sent.
+            if (failing == "Update" && method == failing && !isLost)
+            {
+                isLost = true;
+                throw new MongoException("down");
+            }
+            return Task.CompletedTask;
+        };
+
+        Assert.AreEqual(HttpStatusCode.InternalServerError, (await SendAsync(setup.Admin, "PUT", $"/{id}", Decision())).Status);
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.AreEqual(HttpStatusCode.OK, (await SendAsync(setup.Admin, "PUT", $"/{id}", Decision())).Status);
+        }
+
+        Assert.AreEqual(1, (await WaitForPushesAsync(sent, 1)).Length);
+    }
+
+    [TestMethod]
     public async Task KeycloakThatHangs_DelaysTheListOnlyAFewSeconds()
     {
         using var setup = new Setup();
@@ -482,7 +560,6 @@ public sealed class FeedbackEndpointTests
 
         Assert.AreEqual(HttpStatusCode.Unauthorized, (await SendAsync(client, "POST", "", Body())).Status);
         Assert.AreEqual(HttpStatusCode.Unauthorized, (await SendAsync(client, "GET", "/mine")).Status);
-        Assert.AreEqual(HttpStatusCode.Unauthorized, (await SendAsync(client, "GET", $"/{UnknownId}")).Status);
     }
 
     [TestMethod]

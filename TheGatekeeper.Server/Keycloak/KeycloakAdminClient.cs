@@ -29,7 +29,7 @@ namespace TheGateKeeper.Server.Keycloak
 
         /// <summary>
         /// Finds the enabled users among these who are admins by the same rule as <see cref="KeycloakClaims.IsAdmin"/>.
-        /// Asks Keycloak about each one, so only pass a few.
+        /// Asks Keycloak about each one, so only pass a few. Leaves out, and logs, users whose roles cannot be read.
         /// </summary>
         Task<IReadOnlyList<string>> FindAdminsAsync(IReadOnlyCollection<string> userIds, CancellationToken cancellationToken);
     }
@@ -93,9 +93,16 @@ namespace TheGateKeeper.Server.Keycloak
             var admins = new List<string>();
             foreach (var userId in userIds.Where(enabled.Contains))
             {
-                if (await IsAdminAsync(userId, cancellationToken).ConfigureAwait(false))
+                try
                 {
-                    admins.Add(userId);
+                    if (await IsAdminAsync(userId, cancellationToken).ConfigureAwait(false))
+                    {
+                        admins.Add(userId);
+                    }
+                }
+                catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+                {
+                    logger.KeycloakRolesUnavailable(userId, ex);
                 }
             }
             return admins;

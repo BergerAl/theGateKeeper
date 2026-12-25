@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Caching.Memory;
 using System.Globalization;
 using System.Security.Claims;
 using TheGatekeeper.Contracts;
@@ -20,6 +21,12 @@ namespace TheGateKeeper.Server.Feedback
         /// </summary>
         private static readonly TimeSpan s_maxWaitForNames = TimeSpan.FromSeconds(5);
 
+        /// <summary>
+        /// So long nobody waits for Keycloak again after it failed.
+        /// </summary>
+        private static readonly TimeSpan s_pauseAfterFailure = TimeSpan.FromSeconds(30);
+        private const string FailureCacheKey = "feedback-usernames-unavailable";
+
         public static IEndpointRouteBuilder MapFeedbackEndpoints(this IEndpointRouteBuilder endpoints)
         {
             var group = endpoints.MapEntryGroup("api/feedback", "Feedback", "feedbackId", Log.FeedbackRequestFailed);
@@ -32,10 +39,6 @@ namespace TheGateKeeper.Server.Feedback
             group.MapGet("mine", GetMineAsync)
                 .WithName("GetMyFeedback")
                 .Produces<FeedbackPageDtoV1>();
-
-            group.MapGet("{feedbackId}", GetOwnAsync)
-                .WithName("GetFeedback")
-                .Produces<FeedbackDtoV1>();
 
             group.MapGet("", GetAllAsync)
                 .RequireAuthorization(Policies.Admin)
@@ -101,26 +104,10 @@ namespace TheGateKeeper.Server.Feedback
         }
 
         /// <summary>
-        /// Reads one report of the calling user. A report of somebody else gives the same answer as an unknown one.
-        /// </summary>
-        internal static async Task<IResult> GetOwnAsync(
-            string feedbackId, ClaimsPrincipal user, IFeedbackRepository repository, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
-        {
-            if (UserIdOf(user) is not { } userId)
-            {
-                return TokenWithoutUserId(loggerFactory);
-            }
-
-            return await repository.FindOwnAsync(userId, feedbackId, cancellationToken).ConfigureAwait(false) is { } report
-                ? Results.Ok(ToDto(report))
-                : ReportNotFound();
-        }
-
-        /// <summary>
         /// Lists the reports of all users, without usernames while Keycloak does not answer. Admins only.
         /// </summary>
         internal static async Task<IResult> GetAllAsync(
-            string? type, string? status, string? before, IFeedbackRepository repository, IKeycloakAdminClient keycloak, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
+            string? type, string? status, string? before, IFeedbackRepository repository, IKeycloakAdminClient keycloak, IMemoryCache cache, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
         {
             if ((type is not null && !FeedbackInput.IsType(type)) || (status is not null && !FeedbackInput.IsStatus(status)))
             {
@@ -128,7 +115,7 @@ namespace TheGateKeeper.Server.Feedback
             }
 
             var (reports, hasMore) = await repository.GetAllAsync(type, status, before, cancellationToken).ConfigureAwait(false);
-            var usernames = reports.Count == 0 ? null : await ReadUsernamesAsync(keycloak, loggerFactory, cancellationToken).ConfigureAwait(false);
+            var usernames = reports.Count == 0 ? null : await ReadUsernamesAsync(keycloak, cache, loggerFactory, cancellationToken).ConfigureAwait(false);
             return Results.Ok(new AdminFeedbackPageDtoV1 { Reports = reports.Select(r => ToAdminDto(r, usernames)).ToList(), HasMore = hasMore });
         }
 
@@ -137,7 +124,7 @@ namespace TheGateKeeper.Server.Feedback
         /// </summary>
         internal static async Task<IResult> DecideAsync(
             string feedbackId, [FromBody] FeedbackDecisionDtoV1 body, ClaimsPrincipal user, IFeedbackRepository repository, IFeedbackNotifier notifier,
-            IKeycloakAdminClient keycloak, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
+            IKeycloakAdminClient keycloak, IMemoryCache cache, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
         {
             if (body.Version is not { } version)
             {
@@ -148,17 +135,17 @@ namespace TheGateKeeper.Server.Feedback
                 return BadRequest(problem);
             }
 
-            var (change, report, hasNewAnswer) = await repository.DecideAsync(feedbackId, version, status, answer, cancellationToken).ConfigureAwait(false);
+            var (change, report, mustAnnounce) = await repository.DecideAsync(feedbackId, version, status, answer, cancellationToken).ConfigureAwait(false);
             if (report is null)
             {
                 return ReportNotFound();
             }
-            if (hasNewAnswer)
+            if (mustAnnounce)
             {
                 notifier.ReportAnswered(report.CreatorId, UserIdOf(user) ?? "");
             }
 
-            var current = ToAdminDto(report, await ReadUsernamesAsync(keycloak, loggerFactory, cancellationToken).ConfigureAwait(false));
+            var current = ToAdminDto(report, await ReadUsernamesAsync(keycloak, cache, loggerFactory, cancellationToken).ConfigureAwait(false));
             return change == FeedbackChange.Done
                 ? Results.Ok(current)
                 : Results.Conflict(new FeedbackConflictDtoV1 { Message = "This report was changed in the meantime.", Current = current });
@@ -176,8 +163,13 @@ namespace TheGateKeeper.Server.Feedback
         private static IResult ReportNotFound() => Results.NotFound(new { message = "This report does not exist." });
 
         /// <returns>The usernames by user id, or null when Keycloak does not answer in time.</returns>
-        private static async Task<Dictionary<string, string>?> ReadUsernamesAsync(IKeycloakAdminClient keycloak, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
+        private static async Task<Dictionary<string, string>?> ReadUsernamesAsync(IKeycloakAdminClient keycloak, IMemoryCache cache, ILoggerFactory loggerFactory, CancellationToken cancellationToken)
         {
+            if (cache.TryGetValue(FailureCacheKey, out _))
+            {
+                return null;
+            }
+
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             limit.CancelAfter(s_maxWaitForNames);
             try
@@ -188,6 +180,7 @@ namespace TheGateKeeper.Server.Feedback
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
                 loggerFactory.CreateLogger(typeof(FeedbackEndpoints).FullName!).KeycloakUsersUnavailable(ex);
+                cache.Set(FailureCacheKey, true, s_pauseAfterFailure);
                 return null;
             }
         }

@@ -12,6 +12,7 @@ import { FeedbackFilters, feedbackStatuses, feedbackTypes, loadAllFeedback, load
 import { useAppDispatch } from '@/store/hooks';
 import { AdminFeedbackDtoV1, FeedbackDtoV1 } from '@/types';
 import { useAbilities } from '../../common/abilities';
+import { loadUnsavedItems } from '../../common/feedbackDraft';
 import { feedbackPath } from '../../common/routes';
 import { FilterField } from '../entries/entryList';
 import { EntryProblem } from '../entries/entryProblem';
@@ -20,9 +21,16 @@ import { longText, ReportCard } from './reportCard';
 import { ReportsState, useReports } from './useReports';
 
 const idOfOwn = (report: FeedbackDtoV1) => report.id;
+const same = <R,>(reports: R[]) => reports;
 const idOfAny = ({ report }: AdminFeedbackDtoV1) => report.id;
 
-function ReportList<R>({ list: { page, error, busy, reload, loadMore }, empty, renderReport }: { list: ReportsState<R>, empty: string, renderReport: (report: R) => React.ReactNode }) {
+function ReportList<R>({ list: { page, error, busy, reload, loadMore }, empty, arrange = same, renderReport }: {
+    list: ReportsState<R>,
+    empty: string,
+    /** Adds reports that must stay on the screen. */
+    arrange?: (reports: R[]) => R[],
+    renderReport: (report: R) => React.ReactNode,
+}) {
     return (
         <>
             {error && <EntryProblem error={error} onRetry={reload} />}
@@ -30,7 +38,7 @@ function ReportList<R>({ list: { page, error, busy, reload, loadMore }, empty, r
             {page?.reports.length === 0 && !error && <Typography sx={{ textAlign: 'center', mt: 4 }}>{empty}</Typography>}
             {page && (
                 <Box component="ul" aria-busy={busy} sx={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 1, p: 0, m: 0, listStyle: 'none' }}>
-                    {page.reports.map(renderReport)}
+                    {arrange(page.reports).map(renderReport)}
                 </Box>
             )}
             {page?.hasMore && <Button fullWidth disabled={busy} onClick={loadMore} sx={{ mt: 1, minHeight: 44 }}>Load more</Button>}
@@ -62,6 +70,20 @@ const AllReports: React.FC<{ accessToken: string | undefined, userId: string }> 
     const [filters, setFilters] = useState<FeedbackFilters>({ type: '', status: '' });
     const load = useCallback((token: string | undefined, before?: string, signal?: AbortSignal) => loadAllFeedback(token, filters, before, signal), [filters]);
     const list = useReports(load, idOfAny, accessToken);
+
+    // Reports with unsaved input stay, also when they were deleted elsewhere or do not match the filters.
+    const [unsaved, setUnsaved] = useState(() => loadUnsavedItems(userId));
+    const onUnsaved = useCallback((id: string, item: AdminFeedbackDtoV1 | undefined) => setUnsaved(old => {
+        const others = old.filter(other => idOfAny(other) !== id);
+        return item ? [...others, item] : others.length < old.length ? others : old;
+    }), []);
+    const isListed = (item: AdminFeedbackDtoV1) => !!list.page?.reports.some(other => idOfAny(other) === idOfAny(item));
+    // The newest first, as in the list. The ids grow with the time.
+    const arrange = (items: AdminFeedbackDtoV1[]) => [...items, ...unsaved.filter(item => !isListed(item))].sort((a, b) => idOfAny(a) < idOfAny(b) ? 1 : -1);
+    const onStored = (id: string, stored: AdminFeedbackDtoV1 | undefined) => {
+        list.patch(id, stored);
+        setUnsaved(old => old.flatMap(item => idOfAny(item) !== id ? [item] : stored ? [stored] : []));
+    };
     return (
         <>
             <Box sx={{ display: 'flex', gap: 1, mb: 1.5 }}>
@@ -77,7 +99,10 @@ const AllReports: React.FC<{ accessToken: string | undefined, userId: string }> 
             <ReportList
                 list={list}
                 empty={filters.type || filters.status ? 'No report matches the filters.' : 'There are no reports yet.'}
-                renderReport={item => <AdminReport key={item.report.id} item={item} userId={userId} accessToken={accessToken} onStored={list.patch} />}
+                arrange={arrange}
+                renderReport={item => (
+                    <AdminReport key={item.report.id} item={item} isListed={isListed(item)} userId={userId} accessToken={accessToken} onStored={onStored} onUnsaved={onUnsaved} />
+                )}
             />
         </>
     );

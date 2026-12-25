@@ -8,6 +8,7 @@ using MongoDB.Driver;
 using NSubstitute;
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.Http.Json;
 using System.Text;
 using TheGateKeeper.Server;
 using TheGateKeeper.Server.Configuration;
@@ -97,6 +98,48 @@ public sealed class PushTests
         Assert.IsFalse(service.Log.Text.Contains("Secret", StringComparison.Ordinal), service.Log.Text);
     }
 
+    [TestMethod]
+    public async Task Browser_BelongsToWhoeverLoggedInLast()
+    {
+        await using var service = new PushService(_ => 201);
+        const string pc = "https://push.test/pc";
+        const string phone = "https://push.test/phone";
+        string Stored() => string.Join(", ", service.Subscriptions.All().Select(s => $"{s.UserId} {s.Endpoint[18..]}").Order(StringComparer.Ordinal));
+
+        await service.Push.SaveSubscriptionAsync("id-alice", pc, "p", "a");
+        await service.Push.ClaimSubscriptionAsync("id-bob", pc, "p", "a");
+        Assert.AreEqual("id-bob pc", Stored(), "bob logs in on the PC of alice");
+
+        await service.Push.ClaimSubscriptionAsync("id-alice", pc, "p", "a");
+        Assert.AreEqual("id-alice pc", Stored(), "alice comes back");
+
+        await service.Push.SaveSubscriptionAsync("id-bob", phone, "p", "a");
+        await service.Push.ClaimSubscriptionAsync("id-bob", pc, "p", "a");
+        Assert.AreEqual("id-bob phone", Stored(), "bob keeps his phone, and alice gets nothing where bob is logged in");
+
+        await service.Push.SaveSubscriptionAsync("id-alice", phone, "p", "a");
+        Assert.AreEqual("id-alice phone", Stored(), "the same when subscribing by hand");
+    }
+
+    [TestMethod]
+    public async Task Claim_TakesTheUserFromTheToken()
+    {
+        using var factory = new GateKeeperApiFactory();
+        var body = new { userId = "id-bob", endpoint = "https://push.test/1", p256dh = "p", auth = "a" };
+        foreach (var (token, sent, expected) in new[]
+        {
+            (null, body, 401), (TestTokens.ForgedAdmin(), body, 401), (TestTokens.User("alice"), body with { endpoint = "http://push.test/1" }, 400), (TestTokens.User("alice"), body, 204),
+        })
+        {
+            using var client = factory.CreateClient(token);
+            using var response = await client.PostAsJsonAsync("/api/notifications/claim", sent);
+            Assert.AreEqual(expected, (int)response.StatusCode);
+        }
+
+        await factory.Push.ReceivedWithAnyArgs(1).ClaimSubscriptionAsync("", "", "", "");
+        await factory.Push.Received(1).ClaimSubscriptionAsync("id-alice", "https://push.test/1", "p", "a");
+    }
+
     /// <summary>
     /// Installed apps update late, so the messages of the GateKeeper must stay as they are.
     /// </summary>
@@ -110,10 +153,14 @@ public sealed class PushTests
     /// <summary>
     /// Keycloak as far as the search for admins needs it: root has the role Admin, keeper realm-management/realm-admin.
     /// </summary>
-    private static CapturedLog KeycloakWithRoles(ConcurrentQueue<string> asked, HttpStatusCode roles = HttpStatusCode.OK) => new(respond: request =>
+    private static CapturedLog KeycloakWithRoles(ConcurrentQueue<string> asked, HttpStatusCode roles = HttpStatusCode.OK, string? brokenUser = null) => new(respond: request =>
     {
         var path = request.RequestUri!.AbsolutePath;
         asked.Enqueue(path);
+        if (brokenUser is not null && path.Contains(brokenUser, StringComparison.Ordinal))
+        {
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError));
+        }
         string? json = path.EndsWith("/token", StringComparison.Ordinal) ? $$"""{"access_token":"{{CapturedLog.AccessToken}}","expires_in":300}"""
             : path.EndsWith("/users", StringComparison.Ordinal) ? """
                 [{"id":"id-root","username":"root","enabled":true},{"id":"id-keeper","username":"keeper","enabled":true},{"id":"id-former","username":"former","enabled":false},
@@ -143,6 +190,18 @@ public sealed class PushTests
     }
 
     [TestMethod]
+    public async Task FindAdmins_OneFailedQueryDoesNotSilenceTheOthers()
+    {
+        using var log = KeycloakWithRoles(new(), brokenUser: "id-alice");
+        var keycloak = ActivatorUtilities.CreateInstance<KeycloakAdminClient>(log.Services);
+
+        var admins = await keycloak.FindAdminsAsync(["id-alice", "id-root", "id-keeper"], default);
+
+        CollectionAssert.AreEqual(new[] { "id-root", "id-keeper" }, admins.ToArray());
+        StringAssert.Contains(log.Text, "Could not read the roles of user id-alice");
+    }
+
+    [TestMethod]
     [DataRow(HttpStatusCode.Forbidden)]
     [DataRow(HttpStatusCode.ServiceUnavailable)]
     public async Task UnknownAdmins_NobodyGetsTheMessageAndItIsLogged(HttpStatusCode status)
@@ -153,7 +212,7 @@ public sealed class PushTests
 
         new FeedbackNotifier(service.Push, keycloak, log.Logger<FeedbackNotifier>()).ReportSent("id-bob");
 
-        await log.WaitForAsync("Could not send the push message about a report");
+        await log.WaitForAsync("Could not read the roles of user id-alice");
         Assert.AreEqual(0, service.Received.Count);
         log.AssertNoSecrets();
     }
