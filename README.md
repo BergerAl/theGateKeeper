@@ -117,9 +117,122 @@ sudo scripts/find-secrets-in-logs.sh
 - `FOUND`: replace that secret, find out what logged it and create the container again to delete its log. Values under 8
   characters, usernames (`mongoDbUser`, `keycloak_admin`) and the public `vapid_public_key` and `vapid_subject` can also be
   there by coincidence or for harmless reasons.
+- For `grafana_otlp_auth` it also searches for the token inside the value.
 - `SEARCH INCOMPLETE`: something could not be searched, so the result says nothing.
 - Not found are encoded values (base64, JSON or percent-encoding) and values that Docker split, which it does every 16 KB in a
   long line. Logs of a container that was created again are gone.
+
+### Grafana Cloud
+
+The backend also sends its log to Grafana Cloud, so that you can search it from anywhere and get an e-mail when something
+breaks. It works without: if Grafana Cloud cannot be reached or the token is wrong, the app runs as usual, the Docker log
+stays complete, and one line there says `Logs do not reach Grafana Cloud`.
+
+**What leaves the Raspberry Pi:** the lines of the Docker log of `the-gate-keeper` from Information up, with the time, the part
+of the code, the trace id and, for errors, the stack trace. That includes the Riot names of the players and ids of users, groups, recipes and
+places. Request addresses, usernames and secrets do not, see "Private data" above. The logs of the other services stay at home.
+The nightly backup sends its result line.
+
+**Amount:** expect less than 10 MB per day, even while MongoDB or Riot is down. The free tier takes 50 GB per month and keeps
+the lines for 14 days (as of December 2026).
+
+#### Set it up
+
+1. In Grafana Cloud open your stack, find the card *OpenTelemetry* and click *Configure*. Create a token there. The page then shows
+   `OTEL_EXPORTER_OTLP_HEADERS` with `Authorization=Basic ` and a long value. Copy the part after `Basic `.
+2. Put it into `secrets/grafana_otlp_auth`, with an editor, so that it does not end up in the history of your shell.
+   **The file must exist, also if you do not use Grafana Cloud: then leave it empty.** Without it the backend container does not
+   start.
+   - PC: create the file in the folder `secrets`, without the ending `.txt`.
+   - Raspberry Pi:
+
+     ```bash
+     sudo touch secrets/grafana_otlp_auth
+     sudo chown root:1654 secrets/grafana_otlp_auth && sudo chmod 640 secrets/grafana_otlp_auth
+     sudo nano secrets/grafana_otlp_auth
+     ```
+
+3. Compare `OTEL_EXPORTER_OTLP_ENDPOINT` on the page with the address in `docker-compose.yml`. If yours is another one, add
+   `GRAFANA_OTLP_ENDPOINT=<address>` to `.env`.
+4. Start the app as usual (`up -d --build`) and look at the log. The first line says whether the log is sent, and as which
+   environment: `Production` on the Raspberry Pi, `Development` on a PC with `docker-compose.override.yml`. The alerts below ignore
+   `Development`. Started from the IDE, the backend sends nothing.
+5. In Grafana open *Explore*, choose the data source whose name ends in `-logs`, switch to *Code* and run
+   `{service_name="the-gate-keeper"}`.
+
+#### Alerts
+
+First a contact point: *Alerts & IRM* → *Alerting* → *Contact points* → add one, integration *Email*, your address, *Test*, save.
+The test e-mail must arrive.
+
+Then two rules under *Alert rules* → *New alert rule*. Settings for both: the data source from above, *Code*, query option
+*Type* `Instant`, condition *is above* `0`, a folder `GateKeeper`, an evaluation group that runs every 5 minutes, pending period
+`0s` (none), *No data* → *Normal*, your contact point.
+
+**Rule 1, `GateKeeper error`:** one error is enough. It looks back 70 minutes, because the same error of a background worker is
+logged only once per hour. So it stays active while the problem lasts, and ends about 70 minutes after the last error.
+
+```logql
+sum(count_over_time({service_name=~"the-gate-keeper|mongodb-backup", deployment_environment_name="Production"} | severity_text=~"Error|Fatal" !~ `^(Fetching the .* failed|Riot .* lookup failed) with status 40[13]|Riot API returned status code 40[13]` [70m]))
+```
+
+The part after `!~` leaves out the messages about an expired Riot key. Remove it if you want to be told about that as well.
+
+**Rule 2, `GateKeeper backup missing`:** no good backup for more than a day. Create it after the first backup line has arrived
+(`{service_name="mongodb-backup"}`). It also reports when the Raspberry Pi is off or the token has expired.
+
+```logql
+absent_over_time({service_name="mongodb-backup", deployment_environment_name="Production"} |~ `result=(success|skipped) ` [26h])
+```
+
+`skipped` counts, because it means that a good backup of the day already exists.
+
+The names of the labels follow the
+[Grafana documentation](https://grafana.com/docs/loki/latest/get-started/labels/modify-default-labels/), which turns `service.name` into
+`service_name`. If a query finds nothing, open a line in *Explore* and compare its labels and fields. Menus in Grafana Cloud can
+have slightly different names.
+
+#### Try it
+
+This starts a second backend for a moment with a setting that is missing on purpose. It logs one error and stops. The running app
+does not notice, and nothing is changed or stored:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml run --rm -e KeycloakAdmin__BaseUrl= the-gate-keeper
+```
+
+1. The output ends with `Unhandled exception` and `The BaseUrl field is required`.
+2. After a few seconds `Hosting failed to start` is in *Explore*, with the type and stack trace of the exception in its fields.
+3. After at most about 5 minutes, plus a short wait of Grafana for further alerts, the e-mail arrives. About 70 minutes later comes one that says it is resolved.
+
+On the PC leave out both `-f` options: the error arrives as `Development` and must not cause an e-mail.
+
+To see that the app runs without Grafana Cloud, start it with an address that does not exist. The app must work, and the log shows
+`Logs do not reach Grafana Cloud` once. The second command goes back to normal:
+
+```bash
+GRAFANA_OTLP_ENDPOINT=https://grafana.invalid/otlp docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d the-gate-keeper
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d the-gate-keeper
+```
+
+#### Normal lines
+
+- `Failed to determine the https port for redirect.` once after a start (Warning): the reverse proxy handles https.
+- Status 401 or 403 from Riot, once per player and hour: the Riot key has expired.
+- `A problem logged before did not occur again in a whole round`: good news.
+- `Application is shutting down...` and `... is shutting down` when the container is replaced or stopped. If it is stopped while it is still
+  starting, `Hosting failed to start` can follow.
+
+After an outage of Grafana Cloud or the internet connection, the lines of the outage can be missing there. The backend keeps at most
+about 2000 lines and gives up on them after about ten minutes. The Docker log has them.
+
+#### Replace the token or switch it off
+
+- **Replace:** create a new token as in step 1, replace the content of `secrets/grafana_otlp_auth` and restart the backend
+  (`docker compose -f docker-compose.yml -f docker-compose.prod.yml restart the-gate-keeper`). When new lines arrive, delete the old
+  token in the Grafana Cloud Portal under *Security* → *Access Policies*. The backup reads the file on every run.
+- **Switch off:** empty the file (`sudo truncate -s 0 secrets/grafana_otlp_auth`), restart the backend, and pause both alert rules,
+  or rule 2 reports a missing backup.
 
 ### Keycloak version
 
@@ -164,9 +277,11 @@ Every file below must exist in `./secrets/` (one value per file, no quotes):
 | `discordWebhook` | Discord notifications |
 | `vapid_public_key`, `vapid_private_key`, `vapid_subject` | Web push |
 | `keycloak_backend_client_secret` | Secret of the Keycloak client `thegatekeeper-backend` (see below) |
+| `grafana_otlp_auth` | Sending the log to Grafana Cloud, see [Grafana Cloud](#grafana-cloud) |
 | `keycloak_admin`, `keycloak_admin_password` | Bootstrap admin of the Keycloak container only; the backend no longer uses them |
 
-`discordWebhook` and the three `vapid_*` files may be empty: Discord messages or web push are then off. Set all three
+`discordWebhook`, `grafana_otlp_auth` and the three `vapid_*` files may be empty: Discord messages, sending the log or web push
+are then off. Set all three
 VAPID values or none. The backend refuses to start without the MongoDB values or the Riot key.
 
 #### File permissions
@@ -181,7 +296,7 @@ Give each container read access through its group, without making the files worl
 cd secrets
 # backend
 sudo chown root:1654 api_key mongoDbConnectionString mongoDbUser mongoDbPassword discordWebhook \
-  vapid_public_key vapid_private_key vapid_subject keycloak_backend_client_secret
+  vapid_public_key vapid_private_key vapid_subject keycloak_backend_client_secret grafana_otlp_auth
 # Keycloak (its user is in group 0)
 sudo chown root:0 keycloak_admin keycloak_admin_password
 sudo chmod 640 *
