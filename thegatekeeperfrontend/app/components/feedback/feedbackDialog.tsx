@@ -123,7 +123,7 @@ const Form: React.FC<{ userId: string, accessToken: string | undefined }> = ({ u
                     <Alert severity="success">Your report was sent. You find it and the answer on the feedback page.</Alert>
                 </DialogContent>
                 <DialogActions>
-                    <Button component={Link} href={feedbackPath} onClick={close} sx={{ minHeight: 44 }}>My reports</Button>
+                    <Button component={Link} href={feedbackPath} onClick={close} sx={{ minHeight: 44 }}>Reports</Button>
                     <Button variant="contained" autoFocus onClick={close} sx={{ minHeight: 44 }}>Close</Button>
                 </DialogActions>
             </> : (
@@ -182,7 +182,7 @@ const Form: React.FC<{ userId: string, accessToken: string | undefined }> = ({ u
                         )}
                     </DialogContent>
                     <DialogActions sx={{ px: 3, pb: 2, flexWrap: 'wrap' }}>
-                        <Button component={Link} href={feedbackPath} onClick={close} sx={{ mr: 'auto', minHeight: 44 }}>My reports</Button>
+                        <Button component={Link} href={feedbackPath} onClick={close} sx={{ mr: 'auto', minHeight: 44 }}>Reports</Button>
                         <Button onClick={close} sx={{ minHeight: 44 }}>Close</Button>
                         <Button type="submit" variant="contained" disabled={busy} sx={{ minHeight: 44 }}>{busy ? 'Sending…' : 'Send'}</Button>
                     </DialogActions>
