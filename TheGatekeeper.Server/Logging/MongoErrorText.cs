@@ -13,9 +13,16 @@ namespace TheGateKeeper.Server.Logging
         /// <summary>
         /// Takes the text of the exception or a part of it.
         /// </summary>
-        public static string HideValues(Exception exception, string text)
+        public static string HideValues(Exception exception, string text) => HideValues(exception, text, isCauseOfMongoDbError: false);
+
+        /// <summary>
+        /// The cause of a MongoDB error can be an exception of .NET that repeats the stored value, such as a text that is no number.
+        /// A timeout only describes the state of the connection, which is needed to find the reason.
+        /// </summary>
+        private static string HideValues(Exception exception, string text, bool isCauseOfMongoDbError)
         {
-            if (IsFromMongoDb(exception) && exception.Message.Length > 0)
+            var isFromMongoDb = isCauseOfMongoDbError || IsFromMongoDb(exception);
+            if (isFromMongoDb && exception is not TimeoutException && exception.Message.Length > 0)
             {
                 var message = Values().Replace(exception.Message, "${start}***");
                 if (exception is MongoCommandException command)
@@ -26,12 +33,9 @@ namespace TheGateKeeper.Server.Logging
             }
             IEnumerable<Exception> causes = exception is AggregateException several ? several.InnerExceptions
                 : exception.InnerException is { } inner ? [inner] : [];
-            return causes.Aggregate(text, (hidden, cause) => HideValues(cause, hidden));
+            return causes.Aggregate(text, (hidden, cause) => HideValues(cause, hidden, isFromMongoDb));
         }
 
-        /// <summary>
-        /// A timeout only describes the state of the connection, which is needed to find the reason.
-        /// </summary>
         private static bool IsFromMongoDb(Exception exception) =>
             exception is MongoException or BsonException
             || (exception is not TimeoutException && exception.Source?.StartsWith("MongoDB.", StringComparison.Ordinal) == true);

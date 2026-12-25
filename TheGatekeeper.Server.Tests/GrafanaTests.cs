@@ -341,6 +341,25 @@ public sealed class MongoErrorTests
     }
 
     [TestMethod]
+    [DataRow("{ Number: 'dummyText' }")]
+    [DataRow("{ Kind: 'dummyText' }")]
+    [DataRow("{ Date: 'dummyText' }")]
+    public void StoredTextOfTheWrongType_IsHiddenInTheInnerExceptionToo(string document)
+    {
+        var error = Thrown(() => BsonSerializer.Deserialize<Document>(document));
+        StringAssert.Contains(error.InnerException?.ToString(), "dummyText");
+        var log = new GrafanaLog();
+        log.Logger.Error(error, "read");
+        log.Logger.Dispose();
+
+        foreach (var text in new[] { log.Console, log.Sent })
+        {
+            Assert.IsFalse(text.Contains("dummyText", StringComparison.Ordinal), text);
+            StringAssert.Contains(text, "An error occurred while deserializing the");
+        }
+    }
+
+    [TestMethod]
     public void OtherErrors_KeepTheirQuotedText()
     {
         var log = new GrafanaLog();
@@ -368,5 +387,8 @@ public sealed class MongoErrorTests
     private sealed class Document
     {
         public ObjectId Id { get; set; }
+        public int Number { get; set; }
+        public DayOfWeek Kind { get; set; }
+        public DateTime Date { get; set; }
     }
 }
