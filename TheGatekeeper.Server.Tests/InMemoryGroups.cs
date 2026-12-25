@@ -7,12 +7,13 @@ using NSubstitute;
 using System.Net;
 using System.Reflection;
 using TheGateKeeper.Server.Groups;
+using TheGateKeeper.Server.Places;
 using TheGateKeeper.Server.Recipes;
 
 namespace TheGatekeeper.Server.Tests;
 
 /// <summary>
-/// The groups and the recipes in memory (see <see cref="InMemoryCollection{T}"/>), behind one database client.
+/// The groups, recipes and places in memory (see <see cref="InMemoryCollection{T}"/>), behind one database client.
 /// </summary>
 internal sealed class InMemoryGroups
 {
@@ -22,12 +23,15 @@ internal sealed class InMemoryGroups
 
     public InMemoryCollection<RecipeDaoV1> Recipes { get; }
 
+    public InMemoryCollection<PlaceDaoV1> Places { get; }
+
     public InMemoryGroups()
     {
         var database = Substitute.For<IMongoDatabase>();
         Client.GetDatabase("gateKeeper").Returns(database);
         _groups = new InMemoryCollection<GroupDaoV1>(database, "groups", EnsureNameIsFree);
         Recipes = new InMemoryCollection<RecipeDaoV1>(database, "recipes");
+        Places = new InMemoryCollection<PlaceDaoV1>(database, "places");
     }
 
     /// <summary>

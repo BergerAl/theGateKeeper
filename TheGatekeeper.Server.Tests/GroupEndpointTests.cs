@@ -13,6 +13,7 @@ using TheGateKeeper.Server.Entries;
 using TheGateKeeper.Server.Groups;
 using TheGateKeeper.Server.InfrastructureService;
 using TheGateKeeper.Server.Keycloak;
+using TheGateKeeper.Server.Places;
 using TheGateKeeper.Server.Recipes;
 using TheGatekeeper.Contracts;
 
@@ -452,7 +453,10 @@ public sealed class StartUpServiceTests
     internal static GroupDeletion NothingToRelease() => Deletion(new InMemoryGroups().Client);
 
     internal static GroupDeletion Deletion(IMongoClient client) =>
-        new(new GroupRepository(client, TimeProvider.System), [new GroupEntries<RecipeDaoV1>(client, RecipeDaoV1.CollectionName)], NullLogger<GroupDeletion>.Instance);
+        new(
+            new GroupRepository(client, TimeProvider.System),
+            [new GroupEntries<RecipeDaoV1>(client, RecipeDaoV1.CollectionName), new GroupEntries<PlaceDaoV1>(client, PlaceDaoV1.CollectionName)],
+            NullLogger<GroupDeletion>.Instance);
 
     [TestMethod]
     public async Task GroupIndexes_AreCreatedAlthoughTheOtherStepsFail()

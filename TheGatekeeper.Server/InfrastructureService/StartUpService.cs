@@ -3,6 +3,7 @@ using TheGatekeeper.Contracts;
 using TheGateKeeper.Server.Entries;
 using TheGateKeeper.Server.Groups;
 using TheGateKeeper.Server.Logging;
+using TheGateKeeper.Server.Places;
 using TheGateKeeper.Server.Recipes;
 using TheGateKeeper.Server.UserVotes;
 
@@ -42,6 +43,10 @@ namespace TheGateKeeper.Server.InfrastructureService
             CreateIndexAsync(RecipeDaoV1.CollectionName, Builders<RecipeDaoV1>.IndexKeys.Ascending(r => r.CreatorId).Ascending(r => r.GroupId).Descending(r => r.Id),
                 new CreateIndexOptions { Name = "creatorId_groupId" }, cancellationToken),
             CreateIndexAsync(RecipeDaoV1.CollectionName, Builders<RecipeDaoV1>.IndexKeys.Ascending(r => r.GroupId).Descending(r => r.Id),
+                new CreateIndexOptions { Name = "groupId" }, cancellationToken),
+            CreateIndexAsync(PlaceDaoV1.CollectionName, Builders<PlaceDaoV1>.IndexKeys.Ascending(p => p.CreatorId).Ascending(p => p.GroupId).Descending(p => p.Id),
+                new CreateIndexOptions { Name = "creatorId_groupId" }, cancellationToken),
+            CreateIndexAsync(PlaceDaoV1.CollectionName, Builders<PlaceDaoV1>.IndexKeys.Ascending(p => p.GroupId).Descending(p => p.Id),
                 new CreateIndexOptions { Name = "groupId" }, cancellationToken),
             FinishGroupDeletionsAsync(cancellationToken));
 
