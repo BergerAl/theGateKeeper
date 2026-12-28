@@ -2,8 +2,8 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { domainUrlPrefix } from '@/store/backEndCalls';
-
-const STORAGE_KEY = 'push_subscribed';
+import { callApi, EntryError } from '@/store/entryCalls';
+import { PushClaimDtoV1 } from '@/types';
 
 // Chrome requires a Uint8Array for applicationServerKey, not a plain string.
 // Explicit ArrayBuffer construction ensures the correct generic type (Uint8Array<ArrayBuffer>).
@@ -19,43 +19,48 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
     return outputArray;
 }
 
-function sendSubscription(path: string, subscription: PushSubscription, accessToken: string | undefined): Promise<Response> {
+function sendSubscription<T = void>(path: string, subscription: PushSubscription, accessToken: string | undefined): Promise<T> {
     const { endpoint, keys } = subscription.toJSON();
-    return fetch(`${domainUrlPrefix()}/api/notifications/${path}`, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({ endpoint, p256dh: keys?.p256dh, auth: keys?.auth }),
-    });
+    return callApi<T>(accessToken, 'POST', `/api/notifications/${path}`, 'The server did not answer. Please try again.',
+        { body: { endpoint, p256dh: keys?.p256dh, auth: keys?.auth } });
 }
 
+/** `isSubscribed` says whether the messages of the user go to this browser. They go to one device, the last one subscribed. */
 export function usePushNotifications(accessToken: string | undefined, userId: string | undefined) {
     const [isSubscribed, setIsSubscribed] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
-    // On mount, sync state from the actual PushManager (source of truth)
     useEffect(() => {
         if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
-
-        navigator.serviceWorker.register('/sw.js').then((reg) => {
-            reg.pushManager.getSubscription().then((sub) => {
-                setIsSubscribed(!!sub);
-            });
-        }).catch(() => { /* sw registration failed silently on mount */ });
+        navigator.serviceWorker.register('/sw.js').catch(() => { /* sw registration failed silently on mount */ });
     }, []);
 
-    // The browser keeps its subscription when somebody else logs in. The backend decides whose it is from then on.
+    // The browser keeps its subscription when somebody else logs in, or when the user subscribes another device. Only the
+    // backend knows whose it is. Without its answer the bell is off: a click then subscribes this browser again, which
+    // is right in every case, and reports the problem if there still is one.
     const token = useRef(accessToken);
     token.current = accessToken;
     useEffect(() => {
         if (!userId || !('serviceWorker' in navigator) || !('PushManager' in window)) return;
-        navigator.serviceWorker.register('/sw.js')
-            .then(reg => reg.pushManager.getSubscription())
-            .then(subscription => subscription && sendSubscription('claim', subscription, token.current))
-            .catch(() => { /* tried again the next time the app opens */ });
+        let isCurrent = true;
+        const claim = async () => {
+            const registration = await navigator.serviceWorker.register('/sw.js');
+            const subscription = await registration.pushManager.getSubscription();
+            return !!subscription && (await sendSubscription<PushClaimDtoV1>('claim', subscription, token.current)).isActive;
+        };
+        setIsLoading(true);
+        claim()
+            .catch(err => {
+                console.warn('Could not check the push subscription:', err);
+                return false;
+            })
+            .then(isActive => {
+                if (!isCurrent) return;
+                setIsSubscribed(isActive);
+                setIsLoading(false);
+            });
+        return () => { isCurrent = false; };
     }, [userId]);
 
     const subscribe = useCallback(() => {
@@ -94,11 +99,17 @@ export function usePushNotifications(accessToken: string | undefined, userId: st
             });
 
             // 5. Send subscription to backend
-            const res = await sendSubscription('subscribe', subscription, accessToken);
-
-            if (!res.ok) throw new Error(`Failed to save subscription (HTTP ${res.status}).`);
+            try {
+                await sendSubscription('subscribe', subscription, accessToken);
+            } catch (err) {
+                // The address is stored for somebody else. The browser gets a new one with the next click.
+                if (err instanceof EntryError && err.status === 403) {
+                    await subscription.unsubscribe();
+                    throw new Error('This browser could not be subscribed. Please try again.');
+                }
+                throw err;
+            }
             setIsSubscribed(true);
-            localStorage.setItem(STORAGE_KEY, 'true');
         };
 
         run()
@@ -119,15 +130,14 @@ export function usePushNotifications(accessToken: string | undefined, userId: st
             await navigator.serviceWorker.register('/sw.js');
             const registration = await navigator.serviceWorker.ready;
             const subscription = await registration.pushManager.getSubscription();
-            if (subscription) await subscription.unsubscribe();
-
-            await fetch(`${domainUrlPrefix()}/api/notifications/unsubscribe`, {
-                method: 'DELETE',
-                headers: { Authorization: `Bearer ${accessToken}` },
-            });
-
+            await subscription?.unsubscribe();
             setIsSubscribed(false);
-            localStorage.removeItem(STORAGE_KEY);
+
+            // From here on no message arrives. What the backend may still have, it removes with the next message.
+            if (subscription) {
+                await callApi(accessToken, 'DELETE', '/api/notifications/unsubscribe', '', { body: { endpoint: subscription.endpoint } })
+                    .catch(err => console.warn('Could not remove the push subscription:', err));
+            }
         };
 
         run()
