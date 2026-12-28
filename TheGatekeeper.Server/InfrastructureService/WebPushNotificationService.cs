@@ -7,16 +7,42 @@ using WebPush;
 
 namespace TheGateKeeper.Server.InfrastructureService
 {
+    public enum PushClaim
+    {
+        /// <summary>
+        /// The messages of the user go to this browser.
+        /// </summary>
+        Active,
+
+        /// <summary>
+        /// The messages of the user go to another device.
+        /// </summary>
+        Inactive,
+
+        /// <summary>
+        /// The browser is stored for somebody else with other keys. Nothing was changed.
+        /// </summary>
+        Refused,
+    }
+
     public interface IWebPushNotificationService
     {
-        Task SaveSubscriptionAsync(string userId, string endpoint, string p256dh, string auth);
-        Task RemoveSubscriptionAsync(string userId);
+        /// <summary>
+        /// Makes this browser the one device of the user.
+        /// </summary>
+        /// <returns>False when the browser is stored for somebody else with other keys. Nothing was changed then.</returns>
+        Task<bool> SaveSubscriptionAsync(string userId, string endpoint, string p256dh, string auth);
+
+        /// <summary>
+        /// Removes the device of the user if it is this one.
+        /// </summary>
+        Task RemoveSubscriptionAsync(string userId, string endpoint);
 
         /// <summary>
         /// For a browser that was subscribed before this user logged in. Its messages no longer go to anybody else. They go
         /// to this user, unless they have subscribed another device.
         /// </summary>
-        Task ClaimSubscriptionAsync(string userId, string endpoint, string p256dh, string auth);
+        Task<PushClaim> ClaimSubscriptionAsync(string userId, string endpoint, string p256dh, string auth);
         Task SendNotificationToAllAsync(string title, string body, string? icon = null);
 
         /// <summary>
@@ -38,6 +64,12 @@ namespace TheGateKeeper.Server.InfrastructureService
         private readonly string _vapidPrivateKey;
         private readonly string _vapidSubject;
 
+        /// <summary>
+        /// Browsers change hands one after the other. Otherwise two users who take the same one at once remove each other.
+        /// This needs a single backend, which the app has.
+        /// </summary>
+        private readonly SemaphoreSlim _ownership = new(1);
+
         public WebPushNotificationService(
             IMongoClient mongoClient,
             ILogger<WebPushNotificationService> logger,
@@ -57,7 +89,69 @@ namespace TheGateKeeper.Server.InfrastructureService
 
         public string GetVapidPublicKey() => _vapidPublicKey;
 
-        public async Task SaveSubscriptionAsync(string userId, string endpoint, string p256dh, string auth)
+        public async Task<bool> SaveSubscriptionAsync(string userId, string endpoint, string p256dh, string auth)
+        {
+            await _ownership.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (!await TakeFromOthersAsync(userId, endpoint, p256dh, auth).ConfigureAwait(false))
+                {
+                    return false;
+                }
+                await StoreAsync(userId, endpoint, p256dh, auth).ConfigureAwait(false);
+                return true;
+            }
+            finally
+            {
+                _ownership.Release();
+            }
+        }
+
+        public async Task<PushClaim> ClaimSubscriptionAsync(string userId, string endpoint, string p256dh, string auth)
+        {
+            await _ownership.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (!await TakeFromOthersAsync(userId, endpoint, p256dh, auth).ConfigureAwait(false))
+                {
+                    return PushClaim.Refused;
+                }
+                var filter = Builders<PushSubscriptionDaoV1>.Filter.Eq(s => s.UserId, userId);
+                var own = await _subscriptions.Find(filter).FirstOrDefaultAsync().ConfigureAwait(false);
+                if (own is not null && own.Endpoint != endpoint)
+                {
+                    return PushClaim.Inactive;
+                }
+                await StoreAsync(userId, endpoint, p256dh, auth).ConfigureAwait(false);
+                return PushClaim.Active;
+            }
+            finally
+            {
+                _ownership.Release();
+            }
+        }
+
+        /// <summary>
+        /// A browser has one subscription, whoever is logged in there. Its keys prove that the caller uses that browser.
+        /// </summary>
+        /// <returns>False when the keys differ from the stored ones.</returns>
+        private async Task<bool> TakeFromOthersAsync(string userId, string endpoint, string p256dh, string auth)
+        {
+            var filter = Builders<PushSubscriptionDaoV1>.Filter;
+            var ofOthers = filter.And(filter.Eq(s => s.Endpoint, endpoint), filter.Ne(s => s.UserId, userId));
+            var others = await _subscriptions.Find(ofOthers).ToListAsync().ConfigureAwait(false);
+            if (others.Any(s => s.P256DH != p256dh || s.Auth != auth))
+            {
+                return false;
+            }
+            if (others.Count > 0)
+            {
+                await _subscriptions.DeleteManyAsync(ofOthers).ConfigureAwait(false);
+            }
+            return true;
+        }
+
+        private Task StoreAsync(string userId, string endpoint, string p256dh, string auth)
         {
             // One subscription per user — upsert by userId
             var filter = Builders<PushSubscriptionDaoV1>.Filter.Eq(s => s.UserId, userId);
@@ -69,37 +163,13 @@ namespace TheGateKeeper.Server.InfrastructureService
                 Auth = auth,
                 CreatedAt = DateTime.UtcNow
             };
-            var options = new ReplaceOptions { IsUpsert = true };
-            await _subscriptions.ReplaceOneAsync(filter, replacement, options).ConfigureAwait(false);
-            await RemoveOthersAsync(userId, endpoint).ConfigureAwait(false);
+            return _subscriptions.ReplaceOneAsync(filter, replacement, new ReplaceOptions { IsUpsert = true });
         }
 
-        public async Task ClaimSubscriptionAsync(string userId, string endpoint, string p256dh, string auth)
-        {
-            var own = Builders<PushSubscriptionDaoV1>.Filter.Eq(s => s.UserId, userId);
-            if (await _subscriptions.Find(own).FirstOrDefaultAsync().ConfigureAwait(false) is null)
-            {
-                await SaveSubscriptionAsync(userId, endpoint, p256dh, auth).ConfigureAwait(false);
-            }
-            else
-            {
-                await RemoveOthersAsync(userId, endpoint).ConfigureAwait(false);
-            }
-        }
-
-        /// <summary>
-        /// A browser has one subscription, whoever is logged in there.
-        /// </summary>
-        private Task RemoveOthersAsync(string userId, string endpoint)
+        public async Task RemoveSubscriptionAsync(string userId, string endpoint)
         {
             var filter = Builders<PushSubscriptionDaoV1>.Filter;
-            return _subscriptions.DeleteManyAsync(filter.And(filter.Eq(s => s.Endpoint, endpoint), filter.Ne(s => s.UserId, userId)));
-        }
-
-        public async Task RemoveSubscriptionAsync(string userId)
-        {
-            var filter = Builders<PushSubscriptionDaoV1>.Filter.Eq(s => s.UserId, userId);
-            await _subscriptions.DeleteOneAsync(filter).ConfigureAwait(false);
+            await _subscriptions.DeleteOneAsync(filter.And(filter.Eq(s => s.UserId, userId), filter.Eq(s => s.Endpoint, endpoint))).ConfigureAwait(false);
         }
 
         public async Task SendNotificationToAllAsync(string title, string body, string? icon = null)
@@ -178,7 +248,7 @@ namespace TheGateKeeper.Server.InfrastructureService
                 _logger.PushSubscriptionExpired(sub.UserId);
                 try
                 {
-                    await RemoveSubscriptionAsync(sub.UserId).ConfigureAwait(false);
+                    await RemoveSubscriptionAsync(sub.UserId, sub.Endpoint).ConfigureAwait(false);
                 }
                 catch (Exception cleanupEx)
                 {

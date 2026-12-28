@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Metadata;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -11,6 +13,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using TheGateKeeper.Server;
+using TheGateKeeper.Server.Authorization;
 using TheGateKeeper.Server.Configuration;
 using TheGateKeeper.Server.Feedback;
 using TheGateKeeper.Server.InfrastructureService;
@@ -26,6 +29,8 @@ public sealed class PushTests
 {
     private sealed class PushService : IAsyncDisposable
     {
+        public const string Auth = "ZHVtbXlQdXNoQXV0aA";
+
         private readonly WebApplication _app;
 
         public ConcurrentQueue<string> Received { get; } = new();
@@ -56,9 +61,34 @@ public sealed class PushTests
             Subscriptions = new InMemoryCollection<PushSubscriptionDaoV1>(database, "pushSubscriptions");
             foreach (var userId in subscribers)
             {
-                Subscriptions.Add(new PushSubscriptionDaoV1 { UserId = userId, Endpoint = $"{_app.Urls.First()}/{userId}", P256DH = CapturedLog.Vapid.PublicKey, Auth = "ZHVtbXlQdXNoQXV0aA" });
+                Subscriptions.Add(new PushSubscriptionDaoV1 { UserId = userId, Endpoint = Endpoint(userId), P256DH = CapturedLog.Vapid.PublicKey, Auth = Auth });
             }
-            Push = new WebPushNotificationService(client, Log.Logger<WebPushNotificationService>(), Log.Services.GetRequiredService<IOptions<VapidConfig>>(), Substitute.For<IKeycloakAdminClient>());
+            var keycloak = Substitute.For<IKeycloakAdminClient>();
+            keycloak.GetUsersAsync(Arg.Any<CancellationToken>()).Returns([new("id-alice", "alice", true), new("id-bob", "bob", true)]);
+            Push = new WebPushNotificationService(client, Log.Logger<WebPushNotificationService>(), Log.Services.GetRequiredService<IOptions<VapidConfig>>(), keycloak);
+        }
+
+        /// <summary>
+        /// The address of a device at this push service.
+        /// </summary>
+        public string Endpoint(string device) => $"{_app.Urls.First()}/{device}";
+
+        public Task<bool> SaveAsync(string userId, string device, string p256dh, string auth = Auth) => Push.SaveSubscriptionAsync(userId, Endpoint(device), p256dh, auth);
+
+        public Task<bool> SaveAsync(string userId, string device) => SaveAsync(userId, device, CapturedLog.Vapid.PublicKey);
+
+        public Task<PushClaim> ClaimAsync(string userId, string device, string p256dh, string auth = Auth) => Push.ClaimSubscriptionAsync(userId, Endpoint(device), p256dh, auth);
+
+        public Task<PushClaim> ClaimAsync(string userId, string device) => ClaimAsync(userId, device, CapturedLog.Vapid.PublicKey);
+
+        public string Stored() => string.Join(", ", Subscriptions.All().Select(s => $"{s.UserId} {s.Endpoint.Split('/')[^1]}").Order(StringComparer.Ordinal));
+
+        /// <returns>The devices that got an announcement to everybody.</returns>
+        public async Task<string> AnnounceAsync()
+        {
+            Received.Clear();
+            await Push.SendNotificationToAllAsync("Title", "Body");
+            return string.Join(", ", Received.Order(StringComparer.Ordinal));
         }
 
         public async ValueTask DisposeAsync()
@@ -99,36 +129,130 @@ public sealed class PushTests
     }
 
     [TestMethod]
+    public async Task ExpiredDevice_ANewOneSubscribedInTheMeantimeStays()
+    {
+        PushService service = null!;
+        service = new PushService(_ =>
+        {
+            service.SaveAsync("id-alice", "new-phone").GetAwaiter().GetResult();
+            return 410;
+        }, "id-alice");
+        await using var _ = service;
+
+        await service.Push.SendNotificationToUserAsync("id-alice", "Title", "Body");
+
+        CollectionAssert.AreEqual(new[] { "id-alice" }, service.Received.ToArray());
+        Assert.AreEqual("id-alice new-phone", service.Stored());
+    }
+
+    [TestMethod]
     public async Task Browser_BelongsToWhoeverLoggedInLast()
     {
         await using var service = new PushService(_ => 201);
-        const string pc = "https://push.test/pc";
-        const string phone = "https://push.test/phone";
-        string Stored() => string.Join(", ", service.Subscriptions.All().Select(s => $"{s.UserId} {s.Endpoint[18..]}").Order(StringComparer.Ordinal));
 
-        await service.Push.SaveSubscriptionAsync("id-alice", pc, "p", "a");
-        await service.Push.ClaimSubscriptionAsync("id-bob", pc, "p", "a");
-        Assert.AreEqual("id-bob pc", Stored(), "bob logs in on the PC of alice");
+        await service.SaveAsync("id-alice", "pc");
+        Assert.AreEqual(PushClaim.Active, await service.ClaimAsync("id-bob", "pc"));
+        Assert.AreEqual("id-bob pc", service.Stored(), "bob logs in on the PC of alice");
 
-        await service.Push.ClaimSubscriptionAsync("id-alice", pc, "p", "a");
-        Assert.AreEqual("id-alice pc", Stored(), "alice comes back");
+        Assert.AreEqual(PushClaim.Active, await service.ClaimAsync("id-alice", "pc"));
+        Assert.AreEqual("id-alice pc", service.Stored(), "alice comes back");
+        Assert.AreEqual(PushClaim.Active, await service.ClaimAsync("id-alice", "pc"));
+        Assert.AreEqual("id-alice pc", service.Stored(), "and opens the app again");
 
-        await service.Push.SaveSubscriptionAsync("id-bob", phone, "p", "a");
-        await service.Push.ClaimSubscriptionAsync("id-bob", pc, "p", "a");
-        Assert.AreEqual("id-bob phone", Stored(), "bob keeps his phone, and alice gets nothing where bob is logged in");
+        await service.SaveAsync("id-bob", "phone");
+        Assert.AreEqual(PushClaim.Inactive, await service.ClaimAsync("id-bob", "pc"));
+        Assert.AreEqual("id-bob phone", service.Stored(), "bob keeps his phone, and alice gets nothing where bob is logged in");
 
-        await service.Push.SaveSubscriptionAsync("id-alice", phone, "p", "a");
-        Assert.AreEqual("id-alice phone", Stored(), "the same when subscribing by hand");
+        Assert.IsTrue(await service.SaveAsync("id-alice", "phone"));
+        Assert.AreEqual("id-alice phone", service.Stored(), "the same when subscribing by hand");
+    }
+
+    [TestMethod]
+    public async Task Announcement_ReachesTheActiveDeviceAfterAClaim()
+    {
+        await using var service = new PushService(_ => 201);
+        await service.SaveAsync("id-alice", "pc");
+        await service.SaveAsync("id-bob", "phone");
+        Assert.AreEqual("pc, phone", await service.AnnounceAsync());
+
+        Assert.AreEqual(PushClaim.Inactive, await service.ClaimAsync("id-bob", "pc"));
+        Assert.AreEqual("phone", await service.AnnounceAsync(), "bob logged in on the PC of alice");
+
+        await service.Push.RemoveSubscriptionAsync("id-bob", service.Endpoint("pc"));
+        Assert.AreEqual("phone", await service.AnnounceAsync(), "turning the PC off does not turn off the phone");
+
+        await service.SaveAsync("id-bob", "pc");
+        Assert.AreEqual("pc", await service.AnnounceAsync(), "bob turned the PC on");
+        Assert.AreEqual(PushClaim.Inactive, await service.ClaimAsync("id-bob", "phone"));
+
+        await service.Push.RemoveSubscriptionAsync("id-alice", service.Endpoint("pc"));
+        Assert.AreEqual("pc", await service.AnnounceAsync(), "it is not the device of alice any more");
+        await service.Push.RemoveSubscriptionAsync("id-bob", service.Endpoint("pc"));
+        Assert.AreEqual("", await service.AnnounceAsync());
+    }
+
+    [TestMethod]
+    [DataRow("made-up", PushService.Auth)]
+    [DataRow(null, "made-up")]
+    public async Task Browser_IsOnlyTakenOverWithItsKeys(string? p256dh, string auth)
+    {
+        await using var service = new PushService(_ => 201);
+        await service.SaveAsync("id-alice", "pc");
+        p256dh ??= CapturedLog.Vapid.PublicKey;
+
+        foreach (var before in new[] { "id-alice pc", "id-alice pc, id-bob phone" })
+        {
+            Assert.AreEqual(PushClaim.Refused, await service.ClaimAsync("id-bob", "pc", p256dh, auth));
+            Assert.IsFalse(await service.SaveAsync("id-bob", "pc", p256dh, auth));
+            Assert.AreEqual(before, service.Stored());
+            await service.SaveAsync("id-bob", "phone");
+        }
+        Assert.AreEqual("pc, phone", await service.AnnounceAsync());
+
+        Assert.AreEqual(PushClaim.Active, await service.ClaimAsync("id-alice", "pc", p256dh, auth));
+        var own = service.Subscriptions.All().Single(s => s.UserId == "id-alice");
+        Assert.IsTrue(own.P256DH == p256dh && own.Auth == auth, "the own device takes new keys");
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Browser_TakenByTwoUsersAtOnce_BelongsToOne(bool claim)
+    {
+        await using var service = new PushService(_ => 201);
+        for (var i = 0; i < 100; i++)
+        {
+            var device = $"pc-{i}";
+            await Task.WhenAll(new[] { "id-alice", "id-bob" }.Select(async userId =>
+            {
+                if (claim)
+                {
+                    await service.ClaimAsync(userId, device);
+                }
+                else
+                {
+                    await service.SaveAsync(userId, device);
+                }
+            }));
+
+            var stored = service.Subscriptions.All();
+            Assert.AreEqual(1, stored.Count(s => s.Endpoint == service.Endpoint(device)), $"round {i}: {service.Stored()}");
+            foreach (var subscription in stored)
+            {
+                await service.Push.RemoveSubscriptionAsync(subscription.UserId, subscription.Endpoint);
+            }
+        }
     }
 
     [TestMethod]
     public async Task Claim_TakesTheUserFromTheToken()
     {
         using var factory = new GateKeeperApiFactory();
+        factory.Push.ClaimSubscriptionAsync("", "", "", "").ReturnsForAnyArgs(PushClaim.Active);
         var body = new { userId = "id-bob", endpoint = "https://push.test/1", p256dh = "p", auth = "a" };
         foreach (var (token, sent, expected) in new[]
         {
-            (null, body, 401), (TestTokens.ForgedAdmin(), body, 401), (TestTokens.User("alice"), body with { endpoint = "http://push.test/1" }, 400), (TestTokens.User("alice"), body, 204),
+            (null, body, 401), (TestTokens.ForgedAdmin(), body, 401), (TestTokens.User("alice"), body with { endpoint = "http://push.test/1" }, 400), (TestTokens.User("alice"), body, 200),
         })
         {
             using var client = factory.CreateClient(token);
@@ -138,6 +262,114 @@ public sealed class PushTests
 
         await factory.Push.ReceivedWithAnyArgs(1).ClaimSubscriptionAsync("", "", "", "");
         await factory.Push.Received(1).ClaimSubscriptionAsync("id-alice", "https://push.test/1", "p", "a");
+    }
+
+    [TestMethod]
+    [DataRow(PushClaim.Active, 200, """{"isActive":true}""")]
+    [DataRow(PushClaim.Inactive, 200, """{"isActive":false}""")]
+    [DataRow(PushClaim.Refused, 403, "\"This browser could not be subscribed.\"")]
+    public async Task Claim_AnswersWhetherTheBrowserIsActive(PushClaim claim, int status, string text)
+    {
+        using var factory = new GateKeeperApiFactory();
+        factory.Push.ClaimSubscriptionAsync("", "", "", "").ReturnsForAnyArgs(claim);
+        using var client = factory.CreateClient(TestTokens.User("alice"));
+
+        using var response = await client.PostAsJsonAsync("/api/notifications/claim", new { endpoint = "https://push.test/1", p256dh = "p", auth = "a" });
+
+        Assert.AreEqual(status, (int)response.StatusCode);
+        Assert.AreEqual(text, await response.Content.ReadAsStringAsync());
+    }
+
+    [TestMethod]
+    [DataRow(true, 201)]
+    [DataRow(false, 403)]
+    public async Task Subscribe_AnswersWhetherTheBrowserWasStored(bool isStored, int status)
+    {
+        using var factory = new GateKeeperApiFactory();
+        factory.Push.SaveSubscriptionAsync("", "", "", "").ReturnsForAnyArgs(isStored);
+        using var client = factory.CreateClient(TestTokens.User("alice"));
+
+        using var response = await client.PostAsJsonAsync("/api/notifications/subscribe", new { endpoint = "https://push.test/1", p256dh = "p", auth = "a" });
+
+        Assert.AreEqual(status, (int)response.StatusCode);
+    }
+
+    [TestMethod]
+    [DataRow(2048, 200, 100, true)]
+    [DataRow(2049, 200, 100, false)]
+    [DataRow(2048, 201, 100, false)]
+    [DataRow(2048, 200, 101, false)]
+    public async Task Subscription_HasALimitedLength(int endpoint, int p256dh, int auth, bool isAccepted)
+    {
+        using var factory = new GateKeeperApiFactory();
+        factory.Push.SaveSubscriptionAsync("", "", "", "").ReturnsForAnyArgs(true);
+        using var client = factory.CreateClient(TestTokens.User("alice"));
+        var body = new { endpoint = "https://push.test/".PadRight(endpoint, 'x'), p256dh = new string('p', p256dh), auth = new string('a', auth) };
+
+        foreach (var path in new[] { "subscribe", "claim" })
+        {
+            using var response = await client.PostAsJsonAsync($"/api/notifications/{path}", body);
+            Assert.AreEqual(isAccepted, response.IsSuccessStatusCode, path);
+            Assert.IsTrue(isAccepted || response.StatusCode == HttpStatusCode.BadRequest, path);
+        }
+
+        Assert.AreEqual(isAccepted ? 2 : 0, factory.Push.ReceivedCalls().Count());
+    }
+
+    [TestMethod]
+    [DataRow("""{"endpoint":"https://push.test/1"}""", 200)]
+    [DataRow("""{"endpoint":""}""", 400)]
+    [DataRow("{}", 400)]
+    [DataRow("null", 400)]
+    [DataRow(null, 400)]
+    public async Task Unsubscribe_NeedsTheEndpoint(string? json, int status)
+    {
+        using var factory = new GateKeeperApiFactory();
+        using var client = factory.CreateClient(TestTokens.User("alice"));
+        using var request = new HttpRequestMessage(HttpMethod.Delete, "/api/notifications/unsubscribe") { Content = json is null ? null : new StringContent(json, Encoding.UTF8, "application/json") };
+
+        using var response = await client.SendAsync(request);
+
+        Assert.AreEqual(status, (int)response.StatusCode);
+        Assert.AreEqual(status == 200 ? 1 : 0, factory.Push.ReceivedCalls().Count());
+        await factory.Push.Received(status == 200 ? 1 : 0).RemoveSubscriptionAsync("id-alice", "https://push.test/1");
+    }
+
+    [TestMethod]
+    public async Task Unsubscribe_RefusesALongEndpoint()
+    {
+        using var factory = new GateKeeperApiFactory();
+        using var client = factory.CreateClient(TestTokens.User("alice"));
+        using var request = new HttpRequestMessage(HttpMethod.Delete, "/api/notifications/unsubscribe") { Content = JsonContent.Create(new { endpoint = "https://push.test/".PadRight(2049, 'x') }) };
+
+        using var response = await client.SendAsync(request);
+
+        Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.AreEqual(0, factory.Push.ReceivedCalls().Count());
+    }
+
+    /// <summary>
+    /// Kestrel enforces the size. The test server knows no limit, so this checks that every endpoint declares it.
+    /// </summary>
+    [TestMethod]
+    public async Task Subscriptions_HaveALimitForBodiesAndRequests()
+    {
+        using var factory = new GateKeeperApiFactory();
+        var limits = factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
+            .Where(e => e.RoutePattern.RawText!.Split('/')[^1] is "subscribe" or "claim" or "unsubscribe")
+            .Select(e => e.Metadata.GetMetadata<IRequestSizeLimitMetadata>()?.MaxRequestBodySize).ToList();
+        CollectionAssert.AreEqual(new long?[] { 16 * 1024, 16 * 1024, 16 * 1024 }, limits);
+
+        using var alice = factory.CreateClient(TestTokens.User("alice"));
+        using var bob = factory.CreateClient(TestTokens.User("bob"));
+        for (var i = 0; i < UserRateLimit.RequestsPerMinute; i++)
+        {
+            Assert.AreEqual(HttpStatusCode.BadRequest, (await alice.DeleteAsync("/api/notifications/unsubscribe")).StatusCode);
+        }
+        Assert.AreEqual(HttpStatusCode.TooManyRequests, (await alice.DeleteAsync("/api/notifications/unsubscribe")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.TooManyRequests, (await alice.PostAsJsonAsync("/api/notifications/subscribe", new { })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.TooManyRequests, (await alice.PostAsJsonAsync("/api/notifications/claim", new { })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.BadRequest, (await bob.DeleteAsync("/api/notifications/unsubscribe")).StatusCode);
     }
 
     /// <summary>
