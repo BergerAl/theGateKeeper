@@ -20,6 +20,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import { openFeedbackForm } from '@/store/features/feedbackSlice';
+import { setSnackBarState, SnackBarStatus } from '@/store/features/baseComponentsSlice';
 import { domainUrlPrefix } from '@/store/backEndCalls';
 import { useAbilities } from '../common/abilities';
 import { loginReturnState } from '../common/loginReturn';
@@ -85,9 +86,10 @@ function ResponsiveAppBar() {
     const navigationOptions = appRoutes.filter(route => isInMenu(route, enabledTabs, abilities));
     const isActive = (path: string) => normalizePath(pathname) === path;
     const dispatch = useAppDispatch();
+    const feedbackBlockedBy = useAppSelector(state => state.feedbackSlice.blockedBy);
     const openFeedback = () => {
         handleCloseNavMenu();
-        dispatch(openFeedbackForm(pathname));
+        dispatch(feedbackBlockedBy ? setSnackBarState({ text: feedbackBlockedBy, status: SnackBarStatus.Warning }) : openFeedbackForm(pathname));
     };
     return (
         <>

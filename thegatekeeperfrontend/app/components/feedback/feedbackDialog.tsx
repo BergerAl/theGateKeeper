@@ -22,6 +22,7 @@ import { EntryError, toEntryError } from '@/store/entryCalls';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import { EntryProblems, ProblemFinder } from '../../common/entryDraft';
 import { emptyFeedback, FeedbackValues, loadFeedbackDraft, pageName, reportedBrowser, reportedPage, saveFeedbackDraft } from '../../common/feedbackDraft';
+import { addDialogStep, isDialogStep, leaveDialogStep } from '../../common/pageHistory';
 import { feedbackPath } from '../../common/routes';
 import { EntryProblem } from '../entries/entryProblem';
 
@@ -33,9 +34,6 @@ function findProblems({ title, description }: FeedbackValues): EntryProblems | u
     if (!description.trim()) finder.add('description', 'Please describe it in a few words');
     return finder.result;
 }
-
-const FORM_STEP = 'feedbackForm';
-const isFormStep = () => !!window.history.state?.[FORM_STEP];
 
 /** The form for a report. It is part of every page and keeps what was typed when it closes. */
 const Form: React.FC<{ userId: string, accessToken: string | undefined }> = ({ userId, accessToken }) => {
@@ -75,15 +73,15 @@ const Form: React.FC<{ userId: string, accessToken: string | undefined }> = ({ u
     // The open form has its own step in the history, with the address of the page below. So the back button of a phone
     // closes the form and nothing else, also over an unsaved recipe, whose guard only looks at the address.
     useEffect(() => {
-        const follow = () => dispatch(isFormStep() ? openFeedbackForm(window.location.pathname) : closeFeedbackForm());
+        const follow = () => dispatch(isDialogStep() ? openFeedbackForm(window.location.pathname) : closeFeedbackForm());
         // A reload with the open form.
-        if (isFormStep()) follow();
+        if (isDialogStep()) follow();
         window.addEventListener('popstate', follow);
         return () => window.removeEventListener('popstate', follow);
     }, [dispatch]);
 
     useEffect(() => {
-        if (isOpen && !isFormStep()) window.history.pushState({ ...window.history.state, [FORM_STEP]: true }, '', window.location.href);
+        if (isOpen && !isDialogStep()) addDialogStep();
     }, [isOpen]);
 
     useEffect(() => {
@@ -96,7 +94,9 @@ const Form: React.FC<{ userId: string, accessToken: string | undefined }> = ({ u
     };
 
     const close = () => {
-        if (isFormStep()) window.history.back();
+        // The buttons still work while the dialog fades out.
+        if (!isOpenNow.current) return;
+        if (isDialogStep()) leaveDialogStep();
         else dispatch(closeFeedbackForm());
     };
 

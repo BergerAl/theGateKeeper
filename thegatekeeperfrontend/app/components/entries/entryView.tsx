@@ -14,6 +14,7 @@ import DeleteIcon from '@mui/icons-material/Delete';
 import EditIcon from '@mui/icons-material/Edit';
 import { Entry, EntryError, EntryKind, toEntryError } from '@/store/entryCalls';
 import { leaveView, openView } from '../../common/pageHistory';
+import { useFeedbackBlock } from '../../common/useFeedbackBlock';
 import { EntryProblem } from './entryProblem';
 
 /** Loads an entry, and once more with a new token after the old one was refused. A known entry is shown at once. */
@@ -93,6 +94,8 @@ export function useEntryView<E extends Entry>(
     const { entry, setEntry, error, load } = useEntry(id, accessToken, type.load, known);
     const [actionError, setActionError] = useState<EntryError<E>>();
     const [busy, setBusy] = useState(false);
+
+    useFeedbackBlock(busy, `This ${type.kind} is being changed. Please open Feedback again in a moment.`);
 
     const isMounted = useRef(false);
     useEffect(() => {

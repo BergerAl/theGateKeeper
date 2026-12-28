@@ -15,6 +15,7 @@ import { Entry, EntryError, toEntryError } from '@/store/entryCalls';
 import { useAppSelector } from '@/store/hooks';
 import { MyGroupDtoV1 } from '@/types';
 import { EntryFormType, EntryProblems, EntryValues, loadDraft, removeDraft, saveDraft } from '../../common/entryDraft';
+import { useFeedbackBlock } from '../../common/useFeedbackBlock';
 import { useLeaveGuard } from '../../common/useLeaveGuard';
 import { EntryProblem } from './entryProblem';
 
@@ -68,6 +69,8 @@ export function useEntryForm<E extends Entry, V extends EntryValues>(
 
     const isDirty = JSON.stringify(type.toComparable(values)) !== JSON.stringify(type.toComparable(initial));
     const { pending, stay, release } = useLeaveGuard(isDirty || busy, onHold);
+
+    useFeedbackBlock(busy, `This ${kind} is being saved. Please open Feedback again in a moment.`);
 
     const isMounted = useRef(false);
     useEffect(() => {
