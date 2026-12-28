@@ -275,11 +275,12 @@ namespace TheGateKeeper.Server.Logging
             LoggerMessage.Define<string>(LogLevel.Information, new EventId(1401, nameof(PushSubscriptionExpired)), "Push subscription of user {UserId} expired, removing it");
         private static readonly Action<ILogger, string, Exception?> s_pushSubscriptionRemovalFailed =
             LoggerMessage.Define<string>(LogLevel.Warning, new EventId(1402, nameof(PushSubscriptionRemovalFailed)), "Could not remove the expired push subscription of user {UserId}");
+        // Warnings, because one broken device is enough, and an Error sends an e-mail.
         private static readonly Action<ILogger, string, Exception?> s_pushFailed =
-            LoggerMessage.Define<string>(LogLevel.Error, new EventId(1403, nameof(PushFailed)), "Sending a push notification to user {UserId} failed");
+            LoggerMessage.Define<string>(LogLevel.Warning, new EventId(1403, nameof(PushFailed)), "Sending a push notification to user {UserId} failed");
 
         private static readonly Action<ILogger, string, int, Exception?> s_pushRejected =
-            LoggerMessage.Define<string, int>(LogLevel.Error, new EventId(1404, nameof(PushRejected)), "The push service refused a notification to user {UserId} with status {StatusCode}");
+            LoggerMessage.Define<string, int>(LogLevel.Warning, new EventId(1404, nameof(PushRejected)), "The push service refused a notification to user {UserId} with status {StatusCode}");
 
         public static void PushRejected(this ILogger logger, string userId, int statusCode) => s_pushRejected(logger, userId, statusCode, null);
         public static void PushRecipientsUnavailable(this ILogger logger, Exception ex) => s_pushRecipientsUnavailable(logger, ex);

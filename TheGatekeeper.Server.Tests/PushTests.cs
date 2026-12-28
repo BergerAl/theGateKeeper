@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using MongoDB.Driver;
 using NSubstitute;
+using Serilog.Events;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
@@ -126,6 +127,8 @@ public sealed class PushTests
         Assert.IsTrue(service.Subscriptions.All().Any(s => s.UserId == "id-bob"));
         StringAssert.Contains(service.Log.Text, "id-alice");
         Assert.IsFalse(service.Log.Text.Contains("Secret", StringComparison.Ordinal), service.Log.Text);
+        // An error would send an e-mail for every broken device.
+        Assert.IsTrue(service.Log.Events.All(e => e.Level < LogEventLevel.Error), service.Log.Text);
     }
 
     [TestMethod]
