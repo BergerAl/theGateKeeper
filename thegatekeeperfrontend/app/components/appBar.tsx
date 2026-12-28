@@ -31,6 +31,9 @@ import { translateUsersOnline } from '../common/common';
 import { useAuth } from 'react-oidc-context';
 import { usePushNotifications } from '../common/usePushNotifications';
 
+/** The title gives way completely before the username is cut. A smaller number already cuts a few hundredths of a pixel. */
+const TITLE_SHRINK = 1e6;
+
 function ResponsiveAppBar() {
     const pathname = usePathname();
     const abilities = useAbilities();
@@ -104,6 +107,7 @@ function ResponsiveAppBar() {
                         href="/"
                         sx={{
                             mr: 2,
+                            flexShrink: TITLE_SHRINK,
                             // With recipes and places in the menu, the title only fits on wide screens.
                             display: { xs: 'none', md: canUseCollections ? 'none' : 'flex', lg: 'flex' },
                             fontFamily: 'monospace',
@@ -191,6 +195,7 @@ function ResponsiveAppBar() {
                             mr: 2,
                             display: { xs: 'flex', md: 'none' },
                             flexGrow: 1,
+                            flexShrink: TITLE_SHRINK,
                             fontFamily: 'monospace',
                             fontWeight: 700,
                             letterSpacing: '.3rem',
@@ -238,7 +243,7 @@ function ResponsiveAppBar() {
                         </Tooltip>
                     )}
                     {/* User Button */}
-                    <Box sx={{ flexGrow: 0 }}>
+                    <Box sx={{ flexGrow: 0, minWidth: 0 }}>
                         {auth.isLoading ? (
                             <CircularProgress size={28} color="inherit" sx={{ mx: 1 }} />
                         ) : (
@@ -250,10 +255,10 @@ function ResponsiveAppBar() {
                                     aria-haspopup="true"
                                     onClick={handleMenu}
                                     color="inherit"
+                                    sx={{ maxWidth: '100%' }}
                                 >
                                     <AccountCircle />
-                                    {/* Between these widths there is only room for a short name next to all entries. */}
-                                    <Typography title={username} noWrap={canUseCollections} sx={canUseCollections ? { maxWidth: { md: '6.5rem', lg: 'none' } } : undefined}>{username}</Typography>
+                                    <Typography title={username} noWrap>{username}</Typography>
                                 </IconButton>
                                 <Menu
                                     id="menu-appbar"
