@@ -1,19 +1,26 @@
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
 using MongoDB.Driver.Core.Clusters;
 using MongoDB.Driver.Core.Connections;
 using MongoDB.Driver.Core.Servers;
+using NSubstitute;
+using Serilog;
 using Serilog.Core;
 using Serilog.Events;
-using Serilog.Extensions.Logging;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
+using System.Net.Http.Json;
 using System.Reflection;
 using System.Text;
+using TheGateKeeper.Server;
 using TheGateKeeper.Server.Configuration;
+using TheGateKeeper.Server.InfrastructureService;
 using TheGateKeeper.Server.Logging;
 
 namespace TheGatekeeper.Server.Tests;
@@ -201,29 +208,57 @@ public sealed class GrafanaSinkTests
     }
 
     [TestMethod]
-    public void FailedFeedbackAndPush_ArriveOnceWithIdsOnly()
+    public async Task FailingFeedbackRequestAndPush_ArriveOnceWithIdsOnly()
     {
         var log = new GrafanaLog();
-        using (var factory = new SerilogLoggerFactory(log.Logger))
+        using var factory = new GateKeeperApiFactory();
+        factory.Keycloak.GetUsersAsync(Arg.Any<CancellationToken>()).Returns([new("id-alice", "dummyUsername", true)]);
+        var subscriptions = new InMemoryCollection<PushSubscriptionDaoV1>(factory.Groups.Client.GetDatabase("gateKeeper"), "pushSubscriptions");
+        subscriptions.Add(new PushSubscriptionDaoV1 { UserId = "id-alice", Endpoint = "https://push.invalid/send/dummyDevice", P256DH = CapturedLog.Vapid.PublicKey, Auth = "ZHVtbXlQdXNoQXV0aA" });
+        factory.Groups.Feedback.Failure = new MongoException("write failed { Title: \"dummyTitle\", Description: \"dummyText\" }");
+        using (var app = factory.WithWebHostBuilder(builder => builder
+            .ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Vapid:PublicKey"] = CapturedLog.Vapid.PublicKey,
+                ["Vapid:PrivateKey"] = CapturedLog.Vapid.PrivateKey,
+                ["Vapid:Subject"] = "mailto:dummy@example.net",
+            }))
+            .ConfigureTestServices(services =>
+            {
+                services.AddSerilog(log.Logger);
+                services.AddSingleton<IWebPushNotificationService, WebPushNotificationService>();
+            })))
         {
-            var logger = factory.CreateLogger("dummySource");
-            logger.FeedbackRequestFailed("id-alice", "id-report", new MongoException("write failed { Title: \"dummyTitle\", Description: \"dummyText\" }"));
-            logger.FeedbackNotificationFailed(new MongoException("read failed { Endpoint: \"https://push.invalid/dummyDevice\", Auth: \"dummyAuth\" }"));
-            logger.PushRejected("id-bob", 500);
+            using var client = app.CreateClient();
+            await PostAsync(TestTokens.User("alice"), "feedback", new { type = "issue", title = "dummyTitle", description = "dummyText", page = "/", browser = "" }, HttpStatusCode.InternalServerError);
+            await PostAsync(TestTokens.Admin(), "notifications/broadcast", new { title = "dummyTitle", body = "dummyText" }, HttpStatusCode.OK);
+
+            async Task PostAsync(string token, string path, object body, HttpStatusCode expected)
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/{path}") { Content = JsonContent.Create(body) };
+                request.Headers.Authorization = new("Bearer", token);
+                using var response = await client.SendAsync(request);
+                Assert.AreEqual(expected, response.StatusCode);
+            }
         }
         log.Logger.Dispose();
 
+        const string feedbackLine = "A feedback request of user id-alice for report  failed";
+        const string pushLine = "Sending a push notification to user id-alice failed";
         foreach (var text in new[] { log.Console, log.Sent })
         {
-            foreach (var line in new[] { "A feedback request of user id-alice for report id-report failed", "Could not send the push message about a report", "The push service refused a notification to user id-bob with status 500" })
+            Assert.AreEqual(1, text.Split(feedbackLine).Length - 1, text);
+            Assert.AreEqual(1, text.Split(pushLine).Length - 1, text);
+            foreach (var privateText in new[] { "dummyTitle", "dummyText", "dummyUsername", "dummyDevice", "ZHVtbXlQdXNoQXV0aA", CapturedLog.Vapid.PublicKey, CapturedLog.Vapid.PrivateKey })
             {
-                Assert.AreEqual(1, text.Split(line).Length - 1, $"'{line}' in:\n{text}");
-            }
-            foreach (var privateText in new[] { "dummyTitle", "dummyText", "push.invalid", "dummyDevice", "dummyAuth" })
-            {
-                Assert.IsFalse(text.Contains(privateText, StringComparison.Ordinal), text);
+                Assert.IsFalse(text.Contains(privateText, StringComparison.Ordinal), $"{privateText} in:\n{text}");
             }
         }
+        StringAssert.Contains(log.Sent, "System.Net.Http.HttpRequestException");
+        StringAssert.Contains(log.Sent, "(push.invalid:443)");
+        // One broken device must not cause an e-mail.
+        StringAssert.Contains(log.Console, $"[Error] {feedbackLine}");
+        StringAssert.Contains(log.Console, $"[Warning] {pushLine}");
     }
 
     [TestMethod]
