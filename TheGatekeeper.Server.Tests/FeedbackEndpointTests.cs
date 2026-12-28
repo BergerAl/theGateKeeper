@@ -1,5 +1,8 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using System.Net;
@@ -458,20 +461,87 @@ public sealed class FeedbackEndpointTests
         Assert.IsFalse(setup.Snapshot().Contains("\"alice\"", StringComparison.Ordinal), "the username is not stored");
     }
 
+    /// <summary>
+    /// Keycloak does not answer until the caller gives up.
+    /// </summary>
+    private static async Task<IReadOnlyList<KeycloakUser>> HangAsync(CancellationToken cancellationToken)
+    {
+        await Task.Delay(Timeout.Infinite, cancellationToken);
+        return [];
+    }
+
     [TestMethod]
-    public async Task KeycloakThatHangs_IsNotAskedAgainAtOnce()
+    public async Task KeycloakThatHangs_DelaysOnlyTheFirstRequestAFewSeconds()
     {
         using var setup = new Setup();
-        var id = setup.Add("alice");
-        setup.Factory.Keycloak.GetUsersAsync(Arg.Any<CancellationToken>()).Returns<IReadOnlyList<KeycloakUser>>(_ => throw new HttpRequestException("down"));
+        var id = setup.Add("alice", "Still here");
+        setup.Factory.Keycloak.GetUsersAsync(Arg.Any<CancellationToken>()).Returns(call => HangAsync(call.Arg<CancellationToken>()));
+
+        CollectionAssert.AreEqual(new[] { "Still here" }, await TitlesAsync(setup.Admin, "").WaitAsync(TimeSpan.FromSeconds(15)));
 
         for (var version = 1; version < 4; version++)
         {
             Assert.AreEqual(HttpStatusCode.OK, (await SendAsync(setup.Admin, "GET", "")).Status);
             Assert.AreEqual(HttpStatusCode.OK, (await SendAsync(setup.Admin, "PUT", $"/{id}", Decision(answer: $"{version}", version: version))).Status);
         }
-
         await setup.Factory.Keycloak.Received(1).GetUsersAsync(Arg.Any<CancellationToken>());
+    }
+
+    private sealed class CacheClock : Microsoft.Extensions.Internal.ISystemClock
+    {
+        public DateTimeOffset UtcNow { get; set; } = DateTimeOffset.UtcNow;
+    }
+
+    [TestMethod]
+    public async Task KeycloakFailure_IsForgottenAfterHalfAMinute()
+    {
+        using var setup = new Setup();
+        setup.Add("alice");
+        var clock = new CacheClock();
+        using var app = setup.Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddSingleton<IMemoryCache>(_ => new MemoryCache(new MemoryCacheOptions { Clock = clock }))));
+        using var admin = app.CreateClient();
+        admin.DefaultRequestHeaders.Authorization = new("Bearer", TestTokens.Admin());
+        async Task<string?> SenderAsync() => Read<AdminFeedbackPageDtoV1>((await SendAsync(admin, "GET", "")).Text).Reports.Single().SenderName;
+        var isDown = true;
+        setup.Factory.Keycloak.GetUsersAsync(Arg.Any<CancellationToken>()).Returns<IReadOnlyList<KeycloakUser>>(_ =>
+            isDown ? throw new HttpRequestException("down") : [new("id-alice", "alice", true)]);
+        Assert.IsNull(await SenderAsync());
+        isDown = false;
+
+        clock.UtcNow += TimeSpan.FromSeconds(29);
+        Assert.IsNull(await SenderAsync());
+        clock.UtcNow += TimeSpan.FromSeconds(2);
+        Assert.AreEqual("alice", await SenderAsync());
+    }
+
+    [TestMethod]
+    public async Task ClientGoneWhileKeycloakIsAsked_IsNoFailureOfKeycloak()
+    {
+        using var setup = new Setup();
+        setup.Add("alice");
+        using var gone = new CancellationTokenSource();
+        var hasEnded = new TaskCompletionSource();
+        setup.Factory.Keycloak.GetUsersAsync(Arg.Any<CancellationToken>()).Returns(
+            async call =>
+            {
+                await gone.CancelAsync();
+                try
+                {
+                    return await HangAsync(call.Arg<CancellationToken>());
+                }
+                finally
+                {
+                    hasEnded.SetResult();
+                }
+            },
+            _ => Task.FromResult<IReadOnlyList<KeycloakUser>>([new("id-alice", "alice", true)]));
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => setup.Admin.GetAsync("/api/feedback", gone.Token));
+        await hasEnded.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        await Task.Delay(200);
+
+        Assert.AreEqual("alice", Read<AdminFeedbackPageDtoV1>((await SendAsync(setup.Admin, "GET", "")).Text).Reports.Single().SenderName);
     }
 
     [TestMethod]
@@ -535,20 +605,6 @@ public sealed class FeedbackEndpointTests
         }
 
         Assert.AreEqual(1, (await WaitForPushesAsync(sent, 1)).Length);
-    }
-
-    [TestMethod]
-    public async Task KeycloakThatHangs_DelaysTheListOnlyAFewSeconds()
-    {
-        using var setup = new Setup();
-        setup.Add("alice", "Still here");
-        setup.Factory.Keycloak.GetUsersAsync(Arg.Any<CancellationToken>()).Returns(call =>
-            Task.Delay(Timeout.Infinite, call.Arg<CancellationToken>()).ContinueWith<IReadOnlyList<KeycloakUser>>(
-                _ => throw new TaskCanceledException(), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default));
-
-        var list = TitlesAsync(setup.Admin, "");
-
-        CollectionAssert.AreEqual(new[] { "Still here" }, await list.WaitAsync(TimeSpan.FromSeconds(15)));
     }
 
     [TestMethod]

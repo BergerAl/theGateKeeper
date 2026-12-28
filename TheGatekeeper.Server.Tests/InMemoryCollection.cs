@@ -70,7 +70,7 @@ internal sealed class InMemoryCollection<T> where T : class
                 return new DeleteResult.Acknowledged(found.Count);
             }));
         collection.UpdateOneAsync(Arg.Any<FilterDefinition<T>>(), Arg.Any<UpdateDefinition<T>>(), Arg.Any<UpdateOptions>(), Arg.Any<CancellationToken>())
-            .Returns(call => Run("Update", () => Update(call.Arg<FilterDefinition<T>>(), call.Arg<UpdateDefinition<T>>(), 1)));
+            .Returns(call => Run("Update", () => Update(call.Arg<FilterDefinition<T>>(), call.Arg<UpdateDefinition<T>>(), 1), call.Arg<CancellationToken>()));
         collection.UpdateManyAsync(Arg.Any<FilterDefinition<T>>(), Arg.Any<UpdateDefinition<T>>(), Arg.Any<UpdateOptions>(), Arg.Any<CancellationToken>())
             .Returns(call => Run("UpdateMany", () => Update(call.Arg<FilterDefinition<T>>(), call.Arg<UpdateDefinition<T>>(), int.MaxValue)));
         collection.FindOneAndUpdateAsync(Arg.Any<FilterDefinition<T>>(), Arg.Any<UpdateDefinition<T>>(), Arg.Any<FindOneAndUpdateOptions<T, T>>(), Arg.Any<CancellationToken>())
