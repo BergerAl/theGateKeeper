@@ -41,13 +41,8 @@ namespace TheGateKeeper.Server.Logging
                 return null;
             }
             var text = exception.ToString();
-            var masked = masker.Apply(text);
-            return masked == text ? exception : new MaskedException(masker.Apply(exception.Message), masked);
-        }
-
-        private sealed class MaskedException(string message, string text) : Exception(message)
-        {
-            public override string ToString() => text;
+            var masked = masker.Apply(MongoErrorText.HideValues(exception, text));
+            return masked == text ? exception : new MaskedException(exception.GetType(), masker.Apply(MongoErrorText.HideValues(exception, exception.Message)), masked);
         }
     }
 }

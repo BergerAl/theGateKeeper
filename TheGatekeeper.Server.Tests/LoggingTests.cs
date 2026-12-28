@@ -91,7 +91,9 @@ internal sealed class CapturedLog : ILogEventSink, IDisposable
             .AddInMemoryCollection(values)
             .Build();
 
-        var logger = LogSetup.CreateLogger(configuration, sinks => sinks.Sink(this), timeProvider);
+        var logger = LogSetup.CreateLogger(configuration, "Production", sinks => sinks.Sink(this), timeProvider);
+        // Not the line about Grafana Cloud.
+        _events.Clear();
 
         var services = new ServiceCollection();
         services.AddSingleton<IConfiguration>(configuration);

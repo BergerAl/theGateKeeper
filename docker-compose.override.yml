@@ -7,6 +7,7 @@ services:
       - "127.0.0.1:8893:8080"
     environment:
       # Turns on CORS for the Next dev server on port 3000 (and Swagger UI). The image is still a Release build.
+      # It is also the name of the environment in Grafana Cloud, which keeps this PC out of the alerts.
       ASPNETCORE_ENVIRONMENT: Development
       Serilog__MinimumLevel__Default: ${BACKEND_LOG_LEVEL:-Debug}
       Serilog__MinimumLevel__Override__Microsoft.AspNetCore: ${BACKEND_LOG_LEVEL:-Information}

@@ -49,7 +49,10 @@ services:
       - vapid_private_key
       - vapid_subject
       - keycloak_backend_client_secret
+      - grafana_otlp_auth
     environment:
+      # Grafana Cloud shows this address with the token, see README "Grafana Cloud".
+      Grafana__OtlpEndpoint: ${GRAFANA_OTLP_ENDPOINT:-https://otlp-gateway-prod-eu-west-4.grafana.net/otlp}
       # Raise it only for a while, see README "Logs".
       Serilog__MinimumLevel__Default: ${BACKEND_LOG_LEVEL:-Information}
       Serilog__MinimumLevel__Override__Microsoft.AspNetCore: ${BACKEND_LOG_LEVEL:-Warning}
@@ -132,6 +135,8 @@ secrets:
     file: ./secrets/vapid_subject
   keycloak_backend_client_secret:
     file: ./secrets/keycloak_backend_client_secret
+  grafana_otlp_auth:
+    file: ./secrets/grafana_otlp_auth
 
 networks:
   my-network:
