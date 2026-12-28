@@ -13,7 +13,7 @@ async function callGroups(token: string | undefined, method: string, path: strin
         body: body && JSON.stringify(body),
     }).catch(() => { throw new Error('The server is not reachable. Please try again later.'); });
     if (!response.ok) {
-        if (response.status === 401) throw new Error('Your login has expired. Please log in again.');
+        if (response.status === 401) throw new Error('Your login was not accepted or has expired. Please log in again.');
         const problem = await response.json().catch(() => undefined) as { message?: string, detail?: string } | undefined;
         throw new Error(problem?.message ?? problem?.detail ?? 'The request failed. Please try again later.');
     }

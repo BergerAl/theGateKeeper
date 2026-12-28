@@ -104,7 +104,7 @@ export async function callApi<T = void>(token: string | undefined, method: strin
 
     // The answers of nginx while the backend is away.
     if ([502, 503, 504].includes(response.status)) throw new EntryError(unreachable, token, response.status);
-    if (response.status === 401) throw new EntryError('Your login has expired. Please log in again.', token, 401);
+    if (response.status === 401) throw new EntryError('Your login was not accepted or has expired. Please log in again.', token, 401);
     const problem = answer as { message?: string, detail?: string, current?: unknown } | undefined;
     throw new EntryError(problem?.message ?? problem?.detail ?? 'The request failed. Please try again later.', token, response.status, problem?.current);
 }
