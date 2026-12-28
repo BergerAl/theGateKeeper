@@ -7,6 +7,7 @@ using MongoDB.Driver.Core.Connections;
 using MongoDB.Driver.Core.Servers;
 using Serilog.Core;
 using Serilog.Events;
+using Serilog.Extensions.Logging;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
@@ -197,6 +198,32 @@ public sealed class GrafanaSinkTests
             StringAssert.Contains(log.Sent, text);
         }
         Assert.IsFalse(log.Sent.Contains("MaskedException", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public void FailedFeedbackAndPush_ArriveOnceWithIdsOnly()
+    {
+        var log = new GrafanaLog();
+        using (var factory = new SerilogLoggerFactory(log.Logger))
+        {
+            var logger = factory.CreateLogger("dummySource");
+            logger.FeedbackRequestFailed("id-alice", "id-report", new MongoException("write failed { Title: \"dummyTitle\", Description: \"dummyText\" }"));
+            logger.FeedbackNotificationFailed(new MongoException("read failed { Endpoint: \"https://push.invalid/dummyDevice\", Auth: \"dummyAuth\" }"));
+            logger.PushRejected("id-bob", 500);
+        }
+        log.Logger.Dispose();
+
+        foreach (var text in new[] { log.Console, log.Sent })
+        {
+            foreach (var line in new[] { "A feedback request of user id-alice for report id-report failed", "Could not send the push message about a report", "The push service refused a notification to user id-bob with status 500" })
+            {
+                Assert.AreEqual(1, text.Split(line).Length - 1, $"'{line}' in:\n{text}");
+            }
+            foreach (var privateText in new[] { "dummyTitle", "dummyText", "push.invalid", "dummyDevice", "dummyAuth" })
+            {
+                Assert.IsFalse(text.Contains(privateText, StringComparison.Ordinal), text);
+            }
+        }
     }
 
     [TestMethod]
