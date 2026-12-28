@@ -130,8 +130,10 @@ stays complete, and one line there says `Logs do not reach Grafana Cloud`.
 
 **What leaves the Raspberry Pi:** the lines of the Docker log of `the-gate-keeper` from Information up, with the time, the part
 of the code, the trace id and, for errors, the stack trace. That includes the Riot names of the players and ids of users, groups, recipes,
-places and feedback reports. Texts of reports, addresses of push devices, request addresses, usernames and secrets do
-not, see "Private data" above. The logs of the other services stay at home. The nightly backup sends its result line.
+places and feedback reports. Texts of reports, request addresses, usernames and secrets do not, see
+"Private data" above. If a push service cannot be reached, its host name and port can be in the error, but not the private part of
+the address or the keys of the device. The logs of the other services stay at home. The nightly backup, once installed, sends its
+result line.
 
 **Amount:** expect less than 10 MB per day, even while MongoDB or Riot is down. The free tier takes 50 GB per month and keeps
 the lines for 14 days (as of December 2026).
