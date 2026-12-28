@@ -183,7 +183,8 @@ sum(count_over_time({service_name=~"the-gate-keeper|mongodb-backup"} | deploymen
 The part after `!~` leaves out the messages about an expired Riot key. Remove it if you want to be told about that as well.
 
 **Rule 2, `GateKeeper backup missing`:** no backup was stored for more than a day. Create it after the first backup line has arrived
-(`{service_name="mongodb-backup"}`). It also reports when the Raspberry Pi is off or the token has expired.
+(`{service_name="mongodb-backup"}`). It also reports when the Raspberry Pi is off or the token has expired. The backup is a service of
+its own: this rule and everything here about backup lines apply only once it is installed.
 
 ```logql
 absent_over_time({service_name="mongodb-backup"} | deployment_environment_name="Production" |~ `result=(success|skipped) |stored=yes` [26h])
