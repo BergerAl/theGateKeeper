@@ -247,6 +247,7 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d the-gate-k
 
 - `Failed to determine the https port for redirect.` once after a start (Warning): the reverse proxy handles https.
 - Status 401 or 403 from Riot, once per player and hour: the Riot key has expired.
+- Status 429 while fetching match IDs (Warning): the rate limit of Riot is reached, the next round tries again.
 - `A problem logged before did not occur again in a whole round`: good news.
 - `Application is shutting down...` and `... is shutting down` when the container is replaced or stopped. If it is stopped while it is still
   starting, `Hosting failed to start` can follow.
