@@ -58,7 +58,13 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml build frontend
 #### Switching from the single container
 
 Up to December 2026 one container served pages and API. The command above also does the switch: `the-gate-keeper` gives up
-host port 8891 and the new `frontend` service takes it over. `secrets/`, `.env` and Keycloak do not change.
+host port 8891 and the new `frontend` service takes it over. `.env` does not change.
+
+Before you run it:
+
+- Create `secrets/grafana_otlp_auth`, or the backend does not start. The file may be empty, see [Set it up](#set-it-up).
+- Check in Keycloak that the tokens contain the audience `thegatekeeper-api` and the user id `sub`, see
+  [Audience for the API](#1-audience-for-the-api). Without them the pages open, but calls that need a login answer `401`.
 
 Checklist for the first deployment:
 
