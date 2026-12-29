@@ -14,7 +14,7 @@ RUN dotnet build "TheGatekeeper.Contracts/TheGatekeeper.Contracts.csproj" -c Rel
 # Writes to /src/thegatekeeperfrontend/types (outputPath in tgconfig.json).
 RUN dotnet-typegen generate -p "TheGatekeeper.Contracts"
 
-FROM node:22-slim AS build
+FROM node:26-slim AS build
 ENV NEXT_TELEMETRY_DISABLED=1
 WORKDIR /app
 COPY ["thegatekeeperfrontend/package.json", "thegatekeeperfrontend/package-lock.json", "./"]
