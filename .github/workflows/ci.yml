@@ -20,7 +20,7 @@ env:
   # Keep in step with TYPEGEN_VERSION in thegatekeeperfrontend/Dockerfile.
   TYPEGEN_VERSION: "7.0.0"
   # Keep in step with the node image in thegatekeeperfrontend/Dockerfile.
-  NODE_VERSION: "22"
+  NODE_VERSION: "26"
 
 jobs:
   backend:
