@@ -28,12 +28,19 @@ namespace TheGateKeeper.Server.BackgroundWorker
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
-            await ValidateTrackedItemsExist();
+            var trackedItemsValidated = false;
 
             while (!stoppingToken.IsCancellationRequested)
             {
                 try
                 {
+                    // Inside the loop, so a database that is unreachable at startup is tried again in the next round.
+                    if (!trackedItemsValidated)
+                    {
+                        await ValidateTrackedItemsExist();
+                        trackedItemsValidated = true;
+                    }
+
                     _logger.MatchWatcherRoundStarted();
 
                     var players = await _playersCollection.Find(_ => true).ToListAsync(stoppingToken);

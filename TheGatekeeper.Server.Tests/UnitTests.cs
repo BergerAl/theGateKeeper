@@ -1,11 +1,17 @@
 using System.Security.Claims;
 using TheGateKeeper.Server;
 using TheGateKeeper.Server.Authorization;
+using TheGateKeeper.Server.BackgroundWorker;
+using TheGateKeeper.Server.Configuration;
 using TheGateKeeper.Server.InfrastructureService;
+using TheGateKeeper.Server.RiotsApiService;
 using TheGateKeeper.Server.WheelService;
 using TheGatekeeper.Contracts;
 using NSubstitute;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using MongoDB.Driver;
 
 namespace TheGatekeeper.Server.Tests;
@@ -213,5 +219,54 @@ public sealed class ConfigValidationTests
         var config = new TheGateKeeper.Server.Configuration.MongoDbConfig { ConnectionString = "cluster.example.net", User = "user", Password = "" };
 
         Assert.AreEqual(1, Validate(config).Count);
+    }
+}
+
+[TestClass]
+public sealed class MatchWatcherServiceTests
+{
+    [TestMethod]
+    public async Task ExecuteAsync_DatabaseUnreachableAtStart_LogsAndKeepsRunning()
+    {
+        var items = Substitute.For<IMongoCollection<ItemDaoV1>>();
+        items.FindAsync<ItemDaoV1>(default(FilterDefinition<ItemDaoV1>)!, default, default)
+            .ReturnsForAnyArgs(Task.FromException<IAsyncCursor<ItemDaoV1>>(new TimeoutException("No server available")));
+        var client = Substitute.For<IMongoClient>();
+        client.GetDatabase("gateKeeper").GetCollection<ItemDaoV1>("items").Returns(items);
+        var logger = new ErrorSignalLogger();
+        using var service = new MatchWatcherService(
+            logger,
+            client,
+            Substitute.For<IHttpClientFactory>(),
+            Substitute.For<IHubContext<EventHub>>(),
+            new DtoMapper(),
+            Substitute.For<IRiotApi>(),
+            Options.Create(new DiscordConfig()));
+
+        await service.StartAsync(CancellationToken.None);
+        await Task.WhenAny(service.ExecuteTask!, logger.FirstError).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.IsFalse(service.ExecuteTask!.IsCompleted, "The watcher stopped after the first failure.");
+        Assert.IsInstanceOfType<TimeoutException>(await logger.FirstError);
+        await service.StopAsync(CancellationToken.None);
+    }
+
+    private sealed class ErrorSignalLogger : ILogger<MatchWatcherService>
+    {
+        private readonly TaskCompletionSource<Exception?> _firstError = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<Exception?> FirstError => _firstError.Task;
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == LogLevel.Error)
+            {
+                _firstError.TrySetResult(exception);
+            }
+        }
     }
 }
