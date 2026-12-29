@@ -143,6 +143,12 @@ dotnet test --solution TheGatekeeper.sln
 The tests start the real API pipeline in memory with test-signed tokens; MongoDB, Keycloak and Riot are substitutes.
 They do not need the secrets or a network connection.
 
+The scripts of the MongoDB backup have their own tests, which CI runs as well. They need Linux with bash and Python, but no Docker:
+
+```sh
+python3 -m unittest discover -s mongodb-backup/tests
+```
+
 `.github/workflows/ci.yml` builds and tests the backend, checks NuGet and npm for known vulnerabilities,
 generates the contract types, builds the frontend and builds the Docker image (without pushing it).
 Dependabot (`.github/dependabot.yml`) opens weekly update PRs for NuGet, npm, Docker and the GitHub Actions.
