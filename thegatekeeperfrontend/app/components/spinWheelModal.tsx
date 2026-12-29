@@ -1,5 +1,5 @@
 'use client'
-import React, { useEffect, useState } from 'react'
+import React, { ComponentProps, useEffect, useState } from 'react'
 import dynamic from 'next/dynamic'
 import Dialog from '@mui/material/Dialog'
 import DialogContent from '@mui/material/DialogContent'
@@ -10,9 +10,20 @@ import Typography from '@mui/material/Typography'
 import CircularProgress from '@mui/material/CircularProgress'
 import { domainUrlPrefix } from '@/store/backEndCalls'
 
+/**
+ * The wheel is loaded when the dialog opens. It crashes if it is told to spin in its first render, so it reports when
+ * it is on the page and can spin.
+ */
 const Wheel = dynamic(
-    () => import('react-custom-roulette').then(m => m.Wheel),
-    { ssr: false }
+    () => import('react-custom-roulette').then(({ Wheel: Roulette }) =>
+        function Wheel({ onReadyChange, ...props }: ComponentProps<typeof Roulette> & { onReadyChange: (ready: boolean) => void }) {
+            useEffect(() => {
+                onReadyChange(true)
+                return () => onReadyChange(false)
+            }, [onReadyChange])
+            return <Roulette {...props} />
+        }),
+    { ssr: false, loading: () => <CircularProgress /> }
 )
 
 interface SpinWheelModalProps {
@@ -30,6 +41,7 @@ const SEGMENT_COLORS = [
 
 export const SpinWheelModal: React.FC<SpinWheelModalProps> = ({ open, onClose, username, accessToken }) => {
     const [wheelData, setWheelData] = useState<{ option: string; style: { backgroundColor: string; textColor: string } }[]>([])
+    const [wheelReady, setWheelReady] = useState(false)
     const [mustSpin, setMustSpin] = useState(false)
     const [prizeNumber, setPrizeNumber] = useState(0)
     const [result, setResult] = useState<string | null>(null)
@@ -63,7 +75,7 @@ export const SpinWheelModal: React.FC<SpinWheelModalProps> = ({ open, onClose, u
     }, [open])
 
     const handleSpin = () => {
-        if (mustSpin || wheelData.length < 2) return
+        if (mustSpin || !wheelReady) return
         const newPrize = Math.floor(Math.random() * wheelData.length)
         setPrizeNumber(newPrize)
         setResult(null)
@@ -119,6 +131,7 @@ export const SpinWheelModal: React.FC<SpinWheelModalProps> = ({ open, onClose, u
                         {wheelData.length >= 2 ? (
                             <Box sx={{ display: 'flex', justifyContent: 'center' }}>
                                 <Wheel
+                                    onReadyChange={setWheelReady}
                                     mustStartSpinning={mustSpin}
                                     prizeNumber={prizeNumber}
                                     data={wheelData}
@@ -162,7 +175,7 @@ export const SpinWheelModal: React.FC<SpinWheelModalProps> = ({ open, onClose, u
                                 variant="contained"
                                 size="large"
                                 onClick={handleSpin}
-                                disabled={mustSpin || wheelData.length < 2}
+                                disabled={mustSpin || !wheelReady}
                             >
                                 {mustSpin ? 'Spinning…' : 'Spin!'}
                             </Button>
