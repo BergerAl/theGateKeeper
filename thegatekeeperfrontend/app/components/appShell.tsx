@@ -7,6 +7,8 @@ import { ThemeProvider } from '@mui/material';
 import { useAuth } from 'react-oidc-context';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import { setIsMobileDevice, setUsersOnline, updateAppConfig, updateUsersIfBlocked, setWheelTarget, clearWheelTarget, setSnackBarState, SnackBarStatus } from '@/store/features/baseComponentsSlice';
+import { setThemeMode } from '@/store/features/userSlice';
+import { loadThemeFromStorage, showPage } from '@/store/themeStorage';
 import { fetchAllUsers, domainUrlPrefix, fetchConfiguration, fetchCurrentVoteStandings, fetchGateKeeperInfo } from '@/store/backEndCalls';
 import { lightTheme, darkTheme, vibrantTheme } from '@/context/themes';
 import { FrontEndInfoDtoV1, GateKeeperAppInfoDtoV1, AppConfigurationDtoV1, DisplayedView } from '@/types';
@@ -91,6 +93,13 @@ export const AppShell: React.FC<AppShellProps> = ({ isReturning, returnTo, child
         const address = safeReturnAddress((authError.innerError as { state?: unknown } | null)?.state);
         if (address && address !== current) returnTo(address);
     }, [authError, dispatch, loginPending, returnTo]);
+
+    // Not earlier: the first render must match the exported page. React applies the change before the next paint.
+    useEffect(() => {
+        const savedTheme = loadThemeFromStorage();
+        if (savedTheme) dispatch(setThemeMode(savedTheme));
+        showPage();
+    }, [dispatch]);
 
     useEffect(() => {
         document.body.style.background = muiTheme.palette.background.paper;

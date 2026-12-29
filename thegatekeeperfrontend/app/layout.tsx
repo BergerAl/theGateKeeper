@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { hidePageInWrongTheme } from "@/store/themeStorage";
 import Providers from "./providers";
 
 export const metadata: Metadata = {
@@ -23,8 +24,10 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
+    // The script changes the style of <html> before React starts.
+    <html lang="en" suppressHydrationWarning>
       <body>
+        <script dangerouslySetInnerHTML={{ __html: hidePageInWrongTheme }} />
         <Providers>{children}</Providers>
       </body>
     </html>

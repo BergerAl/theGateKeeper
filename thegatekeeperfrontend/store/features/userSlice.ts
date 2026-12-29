@@ -1,7 +1,7 @@
 import { createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { RootState } from '../store';
 import { themeStyle } from '../../context/themes';
-import { loadThemeFromStorage, saveThemeToStorage } from '../themeStorage';
+import { saveThemeToStorage } from '../themeStorage';
 
 export { NavigationTab } from './navigationTab';
 
@@ -10,7 +10,8 @@ export interface UserSlice {
 }
 
 const initialState: UserSlice = {
-  selectedTheme: (loadThemeFromStorage() || 'dark') as themeStyle,
+  // The exported pages are dark. React must start with the same theme; AppShell then applies the saved one.
+  selectedTheme: 'dark',
 };
 
 export const userSlice = createSlice({
