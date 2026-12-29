@@ -24,8 +24,21 @@ export const userManager = typeof window === 'undefined' ? undefined : new UserM
 /** Takes over what another tab did: a logout, a login or a renewed token. */
 async function followStoredUser() {
     // Reads the storage instead of the event: a sleeping tab gets its events late, when they may be outdated.
-    const user = await userManager?.getUser(true);
-    if (!user) await userManager?.removeUser();
+    const user = await userManager?.getUser();
+    if (!user) {
+        await userManager?.removeUser();
+        return;
+    }
+    if (user.expired && user.refresh_token) {
+        // Reading an expired user stops the renewal timer of the library, so a tab that wakes up renews here.
+        try {
+            await userManager?.signinSilent();
+            return;
+        } catch (error) {
+            console.warn('Failed to renew the login:', error);
+        }
+    }
+    await userManager?.getUser(true);
 }
 
 /** Keeps the login of this tab the same as in all other tabs. */
