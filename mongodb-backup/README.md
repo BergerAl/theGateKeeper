@@ -49,6 +49,10 @@ by hand.
 Repeat step 3 if you move the repository folder or if a file in `mongodb-backup/systemd/` changes. To make a second
 backup on the same day, rename or delete the file of that day first.
 
+Before you check out a version without the folder `mongodb-backup/`, such as `07dd00f`, stop the timer with
+`sudo systemctl disable --now mongodb-backup.timer`. There are no backups until you return to a version with the folder and run
+`sudo systemctl enable --now mongodb-backup.timer`.
+
 ## Check the backup
 
 Grafana Cloud can send you an e-mail when a night fails or no backup arrives, see "Results in Grafana Cloud". To look at it
@@ -135,7 +139,8 @@ affected.
 A backup must be restored into the same major version of MongoDB. Atlas runs 8.0; after an upgrade there, change
 `mongo:8.0` in `docker-compose.backup.yml`, too.
 
-The Keycloak restore test from the plan is still open. Entries and groups refer to Keycloak user ids, so it is needed, too.
+This test does not cover Keycloak. Entries and groups refer to Keycloak user ids, so a full recovery also needs a working backup
+of Keycloak, and restoring that has not been tested yet.
 
 ## Restore for real
 
