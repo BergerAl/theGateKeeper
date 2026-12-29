@@ -1,7 +1,7 @@
 # Build context is the repository root: the image needs TheGatekeeper.Contracts and nginx/ as well.
 
 # Generates the TypeScript types from the contracts.
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS types
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS types
 # Keep the tool on the version of the TypeGen package in TheGatekeeper.Contracts.csproj.
 ARG TYPEGEN_VERSION=7.0.0
 RUN dotnet tool install -g dotnet-typegen --version ${TYPEGEN_VERSION}
