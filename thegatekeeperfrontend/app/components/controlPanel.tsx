@@ -17,13 +17,12 @@ export const ControlPanel: React.FC = () => {
     return (
         <div style={{ display: 'flex', flexDirection: 'column', position: 'sticky', top: '100%' }}>
             <div style={{ marginBottom: '1%' }}>
-                <Typography component="span" color="primary" style={{ marginRight: '15px' }}>{"Select Theme"}</Typography>
+                <Typography id="selectThemeLabel" component="span" color="primary" style={{ marginRight: '15px' }}>{"Select Theme"}</Typography>
                 <Select
                     labelId="selectThemeLabel"
                     id="selectThemeId"
                     value={theme}
                     onChange={handleThemeChange}
-                    inputProps={{ 'aria-label': 'Without label' }}
                 >
                     {themeStylesArray.map((entry) => { return <MenuItem key={entry} value={entry}>{entry}</MenuItem> })}
                 </Select>

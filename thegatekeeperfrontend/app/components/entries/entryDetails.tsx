@@ -19,7 +19,7 @@ export const ExternalLink: React.FC<{ link: string, label?: string }> = ({ link,
     return (
         <Box>
             <Link href={link} target="_blank" rel="noopener noreferrer" sx={{ display: 'inline-block', py: 0.5 }}>{label || site}</Link>
-            {label && <Typography component="span" variant="body2" color="text.secondary"> ({site})</Typography>}
+            {label && <Typography component="span" variant="body2" color="textSecondary"> ({site})</Typography>}
         </Box>
     );
 };
@@ -39,7 +39,7 @@ interface EntryDetailsProps {
 export const EntryDetails: React.FC<EntryDetailsProps> = ({ entry, title, summary, children, links }) => (
     <Box sx={{ typography: 'body1', overflowWrap: 'anywhere' }}>
         <Typography variant="h5" component="h1" sx={{ fontWeight: 'bold' }}>{title}</Typography>
-        {summary && <Typography color="text.secondary" sx={{ mt: 0.5 }}>{summary}</Typography>}
+        {summary && <Typography color="textSecondary" sx={{ mt: 0.5 }}>{summary}</Typography>}
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mt: 1 }}>
             <Chip size="small" color={entry.groupId ? 'primary' : 'default'} label={entry.groupId ? entry.groupName ?? 'Group' : 'Personal'} />
             {entry.tags.map(tag => <Chip key={tag} size="small" variant="outlined" label={tag} />)}
@@ -50,7 +50,7 @@ export const EntryDetails: React.FC<EntryDetailsProps> = ({ entry, title, summar
             <Typography sx={{ ...large, whiteSpace: 'pre-wrap' }}>{entry.notes}</Typography>
         </>}
         {links}
-        <Typography variant="body2" color="text.secondary" sx={{ mt: 3 }}>
+        <Typography variant="body2" color="textSecondary" sx={{ mt: 3 }}>
             Last changed {new Date(entry.updatedAt).toLocaleDateString('en-GB', { dateStyle: 'medium' })}
         </Typography>
     </Box>

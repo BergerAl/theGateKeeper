@@ -62,7 +62,7 @@ const GroupCard: React.FC<GroupCardProps> = ({ group, usernames, busy, onRename,
             {group.isBeingDeleted && (
                 <Alert severity="warning" sx={{ my: 1 }}>The deletion was interrupted. Until it is finished, some entries of this group are not visible to anyone. Please delete the group again.</Alert>
             )}
-            {!group.isBeingDeleted && group.members.length === 0 && <Typography variant="body2" color="text.secondary">No members yet</Typography>}
+            {!group.isBeingDeleted && group.members.length === 0 && <Typography variant="body2" color="textSecondary">No members yet</Typography>}
             <List dense disablePadding>
                 {group.members.map(member => {
                     const name = member.username ?? (member.accountDeleted ? 'Deleted account' : 'Name unknown right now');
@@ -190,7 +190,7 @@ export const GroupManagement: React.FC = () => {
     return (
         <Paper component="section" aria-label="Groups" ref={rootRef} tabIndex={-1} sx={{ maxWidth: 480, mx: 'auto', my: 2, p: 2 }}>
             <Typography variant="h6" component="h2" color="primary">Groups</Typography>
-            <Typography variant="body2" color="text.secondary">Members of a group see recipes and places and share entries with each other.</Typography>
+            <Typography variant="body2" color="textSecondary">Members of a group see recipes and places and share entries with each other.</Typography>
             {error && !renaming && (
                 <Alert ref={alertRef} severity="error" sx={{ mt: 1 }} action={<Button color="inherit" size="small" disabled={busy} onClick={loadAll}>Reload</Button>}>
                     {error}
