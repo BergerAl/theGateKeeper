@@ -1,0 +1,11 @@
+[Unit]
+Description=Nightly MongoDB backup of The GateKeeper
+
+[Timer]
+# Outside the hour that the clock change skips or repeats.
+OnCalendar=*-*-* 03:30:00 Europe/Berlin
+# Makes up for a night that was missed or cut off because the Raspberry Pi was off.
+OnBootSec=10min
+
+[Install]
+WantedBy=timers.target

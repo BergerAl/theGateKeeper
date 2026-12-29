@@ -340,6 +340,11 @@ docker compose exec the-gate-keeper sh -c 'for f in /run/secrets/*; do [ -r "$f"
 
 On Windows (Docker Desktop) the files are readable for every container and nothing needs to change.
 
+## MongoDB backup
+
+A nightly job on the Raspberry Pi backs up the `gateKeeper` database from Atlas. Setup, checks, restore test and
+recovery are described in [mongodb-backup/README.md](mongodb-backup/README.md).
+
 ## Keycloak setup
 
 The backend validates every access token (signature, issuer, audience, expiry). Two things must exist in the
@@ -387,6 +392,12 @@ dotnet test --solution TheGatekeeper.sln
 
 The tests start the real API pipeline in memory with test-signed tokens; MongoDB, Keycloak and Riot are substitutes.
 They do not need the secrets or a network connection.
+
+The scripts of the MongoDB backup have their own tests, which CI runs as well. They need Linux with bash and Python, but no Docker:
+
+```sh
+python3 -m unittest discover -s mongodb-backup/tests
+```
 
 `.github/workflows/ci.yml` builds and tests the backend, checks NuGet and npm for known vulnerabilities,
 generates the contract types, builds the frontend and builds both Docker images (without pushing them).
