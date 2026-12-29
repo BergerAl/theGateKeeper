@@ -17,7 +17,7 @@ export const ResultPage: React.FC = () => {
         <Box>
             
             {!showConfetti && <Confetti />}
-            <Typography color="primary" variant="h4" align="center" mt={4}>
+            <Typography color="primary" variant="h4" align="center" sx={{ mt: 4 }}>
                 {`Gratulation to our new GateKeeper: ${gateKeeperName} 🎉`}
             </Typography>
         </Box>

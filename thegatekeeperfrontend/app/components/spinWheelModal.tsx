@@ -103,13 +103,13 @@ export const SpinWheelModal: React.FC<SpinWheelModalProps> = ({ open, onClose, u
             open={open}
             onClose={mustSpin ? undefined : onClose}
             fullScreen
-            PaperProps={{ sx: { display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' } }}
+            slotProps={{ paper: { sx: { display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' } } }}
         >
             <DialogTitle sx={{ textAlign: 'center', fontSize: '1.8rem', fontWeight: 700 }}>
                 Spin the Wheel
             </DialogTitle>
             <DialogContent sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3, width: '100%', maxWidth: 600 }}>
-                <Typography variant="subtitle1" color="text.secondary">
+                <Typography variant="subtitle1" color="textSecondary">
                     Spinning for: <strong>{username}</strong>
                 </Typography>
                 {loading ? (
@@ -135,17 +135,17 @@ export const SpinWheelModal: React.FC<SpinWheelModalProps> = ({ open, onClose, u
                                 />
                             </Box>
                         ) : (
-                            <Typography color="text.secondary">
+                            <Typography color="textSecondary">
                                 No wheel options configured. Add some in the admin panel first.
                             </Typography>
                         )}
 
                         {result && !mustSpin && (
                             <Box sx={{ textAlign: 'center', mt: 1 }}>
-                                <Typography variant="h5" fontWeight={700} color="primary">
+                                <Typography variant="h5" color="primary" sx={{ fontWeight: 700 }}>
                                     🎉 {result}
                                 </Typography>
-                                <Typography variant="body2" color="text.secondary">
+                                <Typography variant="body2" color="textSecondary">
                                     {username} spun the wheel and landed on &ldquo;{result}&rdquo;!
                                     {notifying && ' Notifying subscribers…'}
                                 </Typography>

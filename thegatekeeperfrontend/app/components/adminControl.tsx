@@ -218,7 +218,7 @@ const AdminPanel = () => {
                                     onChange={e => setAppConfig(c => ({ ...c, voteBlockCooldownSeconds: Number(e.target.value) }))}
                                 />
                                 {actualConfig.votingEndsAt && (
-                                    <Typography variant="caption" color="success.main" sx={{ mt: 0.5, display: 'block' }}>
+                                    <Typography variant="caption" color="success" sx={{ mt: 0.5, display: 'block' }}>
                                         Ends at: {new Date(actualConfig.votingEndsAt).toLocaleTimeString()}
                                     </Typography>
                                 )}
@@ -226,7 +226,7 @@ const AdminPanel = () => {
                         )}
                     </Box>
                     <Box sx={{ mt: 1 }}>
-                        <Typography variant="caption" color="text.secondary">Visible tabs</Typography>
+                        <Typography variant="caption" color="textSecondary">Visible tabs</Typography>
                         <FormGroup>
                             {configurableTabs.map(tab => (
                                 <FormControlLabel
@@ -268,7 +268,7 @@ const AdminPanel = () => {
                     {resettingVotes ? 'Resetting...' : 'Reset Keycloak votes'}
                 </Button>
                 <Divider sx={{ my: 2 }} />
-                <Typography variant="subtitle2" color="text.secondary" sx={{ mb: 0.5 }}>Wheel Options</Typography>
+                <Typography variant="subtitle2" color="textSecondary" sx={{ mb: 0.5 }}>Wheel Options</Typography>
                 <List dense disablePadding>
                     {wheelOptions.map((opt, i) => (
                         <ListItem

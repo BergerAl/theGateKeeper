@@ -148,7 +148,7 @@ export const EntryCard: React.FC<EntryCardProps> = ({ entry, title, summary, ico
                     <Typography component="h2" sx={{ flex: 1, minWidth: 0, fontWeight: 'bold', overflowWrap: 'anywhere' }}>{title}</Typography>
                     {icon}
                 </Box>
-                {summary && <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{summary}</Typography>}
+                {summary && <Typography variant="body2" color="textSecondary" sx={{ overflowWrap: 'anywhere' }}>{summary}</Typography>}
                 {(entry.groupId || entry.tags.length > 0) && (
                     <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mt: 0.75 }}>
                         {entry.groupId && <Chip size="small" color="primary" label={entry.groupName ?? 'Group'} />}

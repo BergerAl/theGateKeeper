@@ -192,7 +192,7 @@ const Form: React.FC<{ userId: string, accessToken: string | undefined }> = ({ u
                                 onChange={event => change({ description: event.target.value })}
                             />
                         </Box>
-                        <Typography variant="body2" color="text.secondary" component="div" sx={{ mt: 2, overflowWrap: 'anywhere' }}>
+                        <Typography variant="body2" color="textSecondary" component="div" sx={{ mt: 2, overflowWrap: 'anywhere' }}>
                             This is sent along:
                             <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
                                 <li>Your username</li>

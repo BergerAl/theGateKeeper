@@ -30,7 +30,7 @@ export const ReportCard: React.FC<ReportCardProps> = ({ report, sender, chips, i
     <Accordion component="li" variant="outlined" disableGutters defaultExpanded={isOpenAtFirst} slotProps={{ heading: { component: 'h2' } }} sx={{ bgcolor: 'transparent', backgroundImage: 'none', '&&': { borderRadius: 1 } }}>
         <AccordionSummary expandIcon={<ExpandMoreIcon />} sx={{ px: 1.5, '& .MuiAccordionSummary-content': { display: 'block', minWidth: 0 } }}>
             <Typography component="span" sx={{ display: 'block', fontWeight: 'bold', overflowWrap: 'anywhere' }}>{report.title}</Typography>
-            <Typography component="span" variant="body2" color="text.secondary" sx={{ display: 'block', overflowWrap: 'anywhere' }}>
+            <Typography component="span" variant="body2" color="textSecondary" sx={{ display: 'block', overflowWrap: 'anywhere' }}>
                 {sender && `${sender} · `}{new Date(report.createdAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}
             </Typography>
             <Box component="span" sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mt: 0.75 }}>
@@ -42,7 +42,7 @@ export const ReportCard: React.FC<ReportCardProps> = ({ report, sender, chips, i
         </AccordionSummary>
         <AccordionDetails sx={{ px: 1.5 }}>
             <Typography sx={longText}>{report.description}</Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5, overflowWrap: 'anywhere' }}>
+            <Typography variant="body2" color="textSecondary" sx={{ mt: 1.5, overflowWrap: 'anywhere' }}>
                 Page: {pageName(report.page)}<br />
                 Browser: {report.browser || 'unknown'}
             </Typography>

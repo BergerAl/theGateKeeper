@@ -58,11 +58,13 @@ export const SimpleSnackbar: React.FC = () => {
                 onClick={() => dispatch(setSnackBarState({ text: "" }))}
                 message={snackBarState.text}
                 action={action}
-                ContentProps={{
-                    sx: {
-                        color: "black",
-                        bgcolor: backgroundColor,
-                        fontWeight: "bold",
+                slotProps={{
+                    content: {
+                        sx: {
+                            color: "black",
+                            bgcolor: backgroundColor,
+                            fontWeight: "bold",
+                        }
                     }
                 }}
             />
