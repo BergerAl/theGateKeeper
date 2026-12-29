@@ -458,6 +458,20 @@ public sealed class RepeatedProblemTests
     }
 
     [TestMethod]
+    [DataRow(429, LogEventLevel.Warning)]
+    [DataRow(403, LogEventLevel.Error)]
+    [DataRow(500, LogEventLevel.Error)]
+    public void RejectedMatchIds_AreAWarningOnlyAtTheRateLimit(int statusCode, LogEventLevel expected)
+    {
+        using var log = new CapturedLog(timeProvider: new Clock());
+
+        log.Logger<MatchWatcherService>().MatchIdsRequestRejected("one", statusCode);
+
+        Assert.AreEqual(expected, log.Events.Single().Level);
+        StringAssert.Contains(log.Text, statusCode.ToString());
+    }
+
+    [TestMethod]
     public void AnotherErrorCode_IsAnotherProblem()
     {
         using var log = new CapturedLog(timeProvider: new Clock());

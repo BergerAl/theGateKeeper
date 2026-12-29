@@ -35,8 +35,11 @@ namespace TheGateKeeper.Server.Logging
         // Match watcher 1500-1599
         private static readonly Action<ILogger, Exception?> s_matchWatcherRoundStarted =
             LoggerMessage.Define(LogLevel.Debug, new EventId(1500, nameof(MatchWatcherRoundStarted)), "Match watcher round started");
+        private const string MatchIdsRequestRejectedMessage = "Fetching the match IDs of {UserName} failed with status {StatusCode}";
         private static readonly Action<ILogger, string, int, Exception?> s_matchIdsRequestRejected =
-            LoggerMessage.Define<string, int>(LogLevel.Error, new EventId(1501, nameof(MatchIdsRequestRejected)), "Fetching the match IDs of {UserName} failed with status {StatusCode}");
+            LoggerMessage.Define<string, int>(LogLevel.Error, new EventId(1501, nameof(MatchIdsRequestRejected)), MatchIdsRequestRejectedMessage);
+        private static readonly Action<ILogger, string, int, Exception?> s_matchIdsRequestLimited =
+            LoggerMessage.Define<string, int>(LogLevel.Warning, new EventId(1501, nameof(MatchIdsRequestRejected)), MatchIdsRequestRejectedMessage);
         private static readonly Action<ILogger, string, int, Exception?> s_playerMatchCount =
             LoggerMessage.Define<string, int>(LogLevel.Debug, new EventId(1502, nameof(PlayerMatchCount)), "Player {UserName} has {Count} matches");
         private static readonly Action<ILogger, string, Exception?> s_playerHasNoMatches =
@@ -70,7 +73,9 @@ namespace TheGateKeeper.Server.Logging
             LoggerMessage.Define<int>(LogLevel.Error, new EventId(1516, nameof(TrackedItemMissing)), "Tracked item {ItemId} does not exist in the items collection");
 
         public static void MatchWatcherRoundStarted(this ILogger logger) => s_matchWatcherRoundStarted(logger, null);
-        public static void MatchIdsRequestRejected(this ILogger logger, string userName, int statusCode) => s_matchIdsRequestRejected(logger, userName, statusCode, null);
+        /// <summary>Only a warning when Riot's rate limit is reached (429), because the next round tries again.</summary>
+        public static void MatchIdsRequestRejected(this ILogger logger, string userName, int statusCode) =>
+            (statusCode == StatusCodes.Status429TooManyRequests ? s_matchIdsRequestLimited : s_matchIdsRequestRejected)(logger, userName, statusCode, null);
         public static void PlayerMatchCount(this ILogger logger, string userName, int count) => s_playerMatchCount(logger, userName, count, null);
         public static void PlayerHasNoMatches(this ILogger logger, string userName) => s_playerHasNoMatches(logger, userName, null);
         public static void PlayerMatchesFailed(this ILogger logger, string userName, Exception ex) => s_playerMatchesFailed(logger, userName, ex);
