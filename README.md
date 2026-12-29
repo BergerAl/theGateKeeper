@@ -365,7 +365,8 @@ The backend reads the user list with its own client instead of the master admin:
 Admin functions need the realm role `Admin` (or the client role `realm-management` → `realm-admin`).
 The backend enforces it; the frontend only hides what a user cannot use.
 
-Frontend routes: `/` standings, `/results/`, `/users/`, `/votes/` and `/feedback/` (logged in), `/admin/` (Admin).
+Frontend routes: `/` standings, `/results/`, `/users/`, `/votes/` and `/feedback/` (logged in), `/recipes/` and `/places/`
+(members of a group and Admin), `/admin/` (Admin).
 
 ## Tests and CI
 
