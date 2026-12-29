@@ -2,6 +2,17 @@
 
 Is an application for my friends and I where we can compare each other. The aim is to be above the chosen gatekeeper, which will be selected randomly. There is no intend on harassing people, that are below the gatekeeper, it's just there to motivate people. Furthermore there will be a voting system, but it's not decided what it will be. Probably something, that the person has to stream their game to the friends and figure out what could have done better.
 
+## Push messages
+
+Log in and click the bell at the top. The messages go to one device per user: the one where you turned on the bell last.
+
+- **iPhone and iPad:** this needs iOS or iPadOS 16.4 or later, and GateKeeper on the home screen. Open the page in Safari, tap
+  *Share* → *Add to Home Screen*, open GateKeeper from there, log in and tap the bell.
+- **Brave on a computer:** turn on *Use Google services for push messaging* in `brave://settings/privacy` and restart Brave.
+- **Notifications are blocked:** click the icon to the left of the address, open the permissions for this site and set
+  *Notifications* to *Allow*. Then click the bell again.
+- **Private windows:** push messages do not work there. Use a normal window.
+
 ## Docker
 
 The app runs as two services, each with its own Dockerfile:
