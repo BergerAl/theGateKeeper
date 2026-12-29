@@ -12,11 +12,6 @@ namespace TheGateKeeper.Server
             _connectionManager = connectionManager;
         }
 
-        public async Task SendMessage(Task<IEnumerable<FrontEndInfoDtoV1>> frontEndInfos)
-        {
-            await Clients.All.SendAsync("ReceiveFrontEndInfo", frontEndInfos);
-        }
-
         public override async Task OnConnectedAsync()
         {
             _connectionManager.AddConnection(Context.ConnectionId);
