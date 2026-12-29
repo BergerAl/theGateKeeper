@@ -79,6 +79,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
                     await CompareStandings(updatedStandings.ToList().FrontEndInfoListToStandings().ToList(), stoppingToken).ConfigureAwait(false);
 
                     _logger.BackgroundRoundFinished();
+                    _logger.EarlierProblemGone();
 
                 }
                 catch (TaskCanceledException ex)

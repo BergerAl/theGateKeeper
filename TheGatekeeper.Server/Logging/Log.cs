@@ -4,7 +4,10 @@ namespace TheGateKeeper.Server.Logging
     /// Log messages as <see cref="LoggerMessage.Define(LogLevel, EventId, string)"/> delegates (CA1848).
     /// Event ID ranges: 1-99 startup and seeding, 1000-1099 background worker, 1100-1199 scheduled tasks,
     /// 1200-1299 Keycloak, 1300-1399 voting, 1400-1499 web push, 1500-1599 match watcher,
-    /// 1600-1699 app configuration, 1700-1799 standings and history, 1800-1899 wheel.
+    /// 1600-1699 app configuration, 1700-1799 standings and history, 1800-1899 wheel,
+    /// 1900-1999 groups, 2000-2099 recipes, 2100-2199 places, 2200-2299 feedback.
+    /// From Information up, log ids only: no Keycloak usernames, no text a user typed, no addresses. The names of the
+    /// players in the public standings are fine. Routine messages of a worker round are Debug.
     /// </summary>
     internal static class Log
     {
@@ -31,27 +34,27 @@ namespace TheGateKeeper.Server.Logging
 
         // Match watcher 1500-1599
         private static readonly Action<ILogger, Exception?> s_matchWatcherRoundStarted =
-            LoggerMessage.Define(LogLevel.Information, new EventId(1500, nameof(MatchWatcherRoundStarted)), "Match watcher round started");
+            LoggerMessage.Define(LogLevel.Debug, new EventId(1500, nameof(MatchWatcherRoundStarted)), "Match watcher round started");
         private static readonly Action<ILogger, string, int, Exception?> s_matchIdsRequestRejected =
             LoggerMessage.Define<string, int>(LogLevel.Error, new EventId(1501, nameof(MatchIdsRequestRejected)), "Fetching the match IDs of {UserName} failed with status {StatusCode}");
         private static readonly Action<ILogger, string, int, Exception?> s_playerMatchCount =
-            LoggerMessage.Define<string, int>(LogLevel.Information, new EventId(1502, nameof(PlayerMatchCount)), "Player {UserName} has {Count} matches");
+            LoggerMessage.Define<string, int>(LogLevel.Debug, new EventId(1502, nameof(PlayerMatchCount)), "Player {UserName} has {Count} matches");
         private static readonly Action<ILogger, string, Exception?> s_playerHasNoMatches =
-            LoggerMessage.Define<string>(LogLevel.Information, new EventId(1503, nameof(PlayerHasNoMatches)), "Player {UserName} has no matches");
+            LoggerMessage.Define<string>(LogLevel.Debug, new EventId(1503, nameof(PlayerHasNoMatches)), "Player {UserName} has no matches");
         private static readonly Action<ILogger, string, Exception?> s_playerMatchesFailed =
             LoggerMessage.Define<string>(LogLevel.Error, new EventId(1504, nameof(PlayerMatchesFailed)), "Processing the matches of {UserName} failed");
         private static readonly Action<ILogger, Exception?> s_matchWatcherRoundFinished =
-            LoggerMessage.Define(LogLevel.Information, new EventId(1505, nameof(MatchWatcherRoundFinished)), "Match watcher round finished");
+            LoggerMessage.Define(LogLevel.Debug, new EventId(1505, nameof(MatchWatcherRoundFinished)), "Match watcher round finished");
         private static readonly Action<ILogger, Exception?> s_matchWatcherRoundFailed =
             LoggerMessage.Define(LogLevel.Error, new EventId(1506, nameof(MatchWatcherRoundFailed)), "Match watcher round failed");
         private static readonly Action<ILogger, string, string, Exception?> s_matchAlreadyStored =
-            LoggerMessage.Define<string, string>(LogLevel.Information, new EventId(1507, nameof(MatchAlreadyStored)), "Match {MatchId} is already the stored last match of {UserName}");
+            LoggerMessage.Define<string, string>(LogLevel.Debug, new EventId(1507, nameof(MatchAlreadyStored)), "Match {MatchId} is already the stored last match of {UserName}");
         private static readonly Action<ILogger, string, int, Exception?> s_matchDetailsRequestRejected =
             LoggerMessage.Define<string, int>(LogLevel.Error, new EventId(1508, nameof(MatchDetailsRequestRejected)), "Fetching the details of match {MatchId} failed with status {StatusCode}");
         private static readonly Action<ILogger, string, Exception?> s_matchWithoutParticipants =
             LoggerMessage.Define<string>(LogLevel.Warning, new EventId(1509, nameof(MatchWithoutParticipants)), "Match {MatchId} has no participant data");
         private static readonly Action<ILogger, string, int, Exception?> s_shortMatchSkipped =
-            LoggerMessage.Define<string, int>(LogLevel.Information, new EventId(1510, nameof(ShortMatchSkipped)), "Match {MatchId} lasted {DurationSeconds}s, under 5 minutes, skipping");
+            LoggerMessage.Define<string, int>(LogLevel.Debug, new EventId(1510, nameof(ShortMatchSkipped)), "Match {MatchId} lasted {DurationSeconds}s, under 5 minutes, skipping");
         private static readonly Action<ILogger, string, string, Exception?> s_playerNotInMatch =
             LoggerMessage.Define<string, string>(LogLevel.Warning, new EventId(1511, nameof(PlayerNotInMatch)), "Player {UserName} not found in match {MatchId}");
         private static readonly Action<ILogger, string, string, string, string, bool, Exception?> s_matchStored =
@@ -86,7 +89,7 @@ namespace TheGateKeeper.Server.Logging
 
         // App configuration 1600-1699
         private static readonly Action<ILogger, Exception?> s_configurationUpdated =
-            LoggerMessage.Define(LogLevel.Debug, new EventId(1600, nameof(ConfigurationUpdated)), "App configuration updated");
+            LoggerMessage.Define(LogLevel.Information, new EventId(1600, nameof(ConfigurationUpdated)), "App configuration updated");
 
         public static void ConfigurationUpdated(this ILogger logger) => s_configurationUpdated(logger, null);
 
@@ -94,9 +97,9 @@ namespace TheGateKeeper.Server.Logging
         private static readonly Action<ILogger, Exception?> s_ranksReadFailed =
             LoggerMessage.Define(LogLevel.Error, new EventId(1700, nameof(RanksReadFailed)), "Reading the players for the standings failed");
         private static readonly Action<ILogger, string, Exception?> s_noHistoryFound =
-            LoggerMessage.Define<string>(LogLevel.Warning, new EventId(1701, nameof(NoHistoryFound)), "No rank history found for {UserName}");
+            LoggerMessage.Define<string>(LogLevel.Debug, new EventId(1701, nameof(NoHistoryFound)), "No rank history found for {UserName}");
         private static readonly Action<ILogger, string, Exception?> s_noSoloQueueEntry =
-            LoggerMessage.Define<string>(LogLevel.Information, new EventId(1702, nameof(NoSoloQueueEntry)), "No RANKED_SOLO_5x5 entry found for {UserName}");
+            LoggerMessage.Define<string>(LogLevel.Debug, new EventId(1702, nameof(NoSoloQueueEntry)), "No RANKED_SOLO_5x5 entry found for {UserName}");
         private static readonly Action<ILogger, Exception?> s_standingsMappingFailed =
             LoggerMessage.Define(LogLevel.Error, new EventId(1703, nameof(StandingsMappingFailed)), "Mapping the players to standings failed");
 
@@ -120,21 +123,24 @@ namespace TheGateKeeper.Server.Logging
         private static readonly Action<ILogger, string, Exception?> s_uniqueIndexFailed =
             LoggerMessage.Define<string>(LogLevel.Error, new EventId(4, nameof(UniqueIndexFailed)),
                 "Could not create the unique index on {Collection}.Username. Remove duplicate usernames.");
+        private static readonly Action<ILogger, string, string, Exception?> s_indexFailed =
+            LoggerMessage.Define<string, string>(LogLevel.Error, new EventId(5, nameof(IndexFailed)), "Could not create the index {Index} on {Collection}");
 
         public static void StartupStarted(this ILogger logger) => s_startupStarted(logger, null);
         public static void StartupCompleted(this ILogger logger) => s_startupCompleted(logger, null);
         public static void StartupFailed(this ILogger logger, Exception ex) => s_startupFailed(logger, ex);
         public static void UniqueIndexFailed(this ILogger logger, string collection, Exception ex) => s_uniqueIndexFailed(logger, collection, ex);
+        public static void IndexFailed(this ILogger logger, string index, string collection, Exception ex) => s_indexFailed(logger, index, collection, ex);
 
         // Background worker 1000-1099
         private static readonly Action<ILogger, Exception?> s_checkingPlayerList =
-            LoggerMessage.Define(LogLevel.Information, new EventId(1000, nameof(CheckingPlayerList)), "Checking whether the player list changed");
+            LoggerMessage.Define(LogLevel.Debug, new EventId(1000, nameof(CheckingPlayerList)), "Checking whether the player list changed");
         private static readonly Action<ILogger, string, string, Exception?> s_addingPlayer =
             LoggerMessage.Define<string, string>(LogLevel.Debug, new EventId(1001, nameof(AddingPlayer)), "Adding new player {UserName} #{Tag} to the database");
         private static readonly Action<ILogger, string, Exception?> s_playerUpdateFailed =
             LoggerMessage.Define<string>(LogLevel.Error, new EventId(1002, nameof(PlayerUpdateFailed)), "Updating player {UserName} failed");
         private static readonly Action<ILogger, Exception?> s_backgroundRoundFinished =
-            LoggerMessage.Define(LogLevel.Information, new EventId(1003, nameof(BackgroundRoundFinished)), "Background worker round finished");
+            LoggerMessage.Define(LogLevel.Debug, new EventId(1003, nameof(BackgroundRoundFinished)), "Background worker round finished");
         private static readonly Action<ILogger, Exception?> s_httpRequestCanceled =
             LoggerMessage.Define(LogLevel.Warning, new EventId(1004, nameof(HttpRequestCanceled)), "HTTP request timed out or was canceled");
         private static readonly Action<ILogger, Exception?> s_dataFetchCanceled =
@@ -172,6 +178,14 @@ namespace TheGateKeeper.Server.Logging
         private static readonly Action<ILogger, Exception?> s_discordMessageFailed =
             LoggerMessage.Define(LogLevel.Error, new EventId(1021, nameof(DiscordMessageFailed)), "Sending the Discord message failed");
 
+        internal const string EarlierProblemGoneMessage = "A problem logged before did not occur again in a whole round";
+        private static readonly Action<ILogger, Exception?> s_earlierProblemGone =
+            LoggerMessage.Define(LogLevel.Information, new EventId(1022, nameof(EarlierProblemGone)), EarlierProblemGoneMessage);
+
+        /// <summary>
+        /// Call it at the end of every round. <see cref="RepeatedProblemFilter"/> drops it unless a problem is gone.
+        /// </summary>
+        public static void EarlierProblemGone(this ILogger logger) => s_earlierProblemGone(logger, null);
         public static void CheckingPlayerList(this ILogger logger) => s_checkingPlayerList(logger, null);
         public static void AddingPlayer(this ILogger logger, string userName, string tag) => s_addingPlayer(logger, userName, tag, null);
         public static void PlayerUpdateFailed(this ILogger logger, string userName, Exception ex) => s_playerUpdateFailed(logger, userName, ex);
@@ -197,7 +211,7 @@ namespace TheGateKeeper.Server.Logging
 
         // Scheduled tasks 1100-1199
         private static readonly Action<ILogger, Exception?> s_scheduledRoundStarted =
-            LoggerMessage.Define(LogLevel.Information, new EventId(1100, nameof(ScheduledRoundStarted)), "Scheduled task round started");
+            LoggerMessage.Define(LogLevel.Debug, new EventId(1100, nameof(ScheduledRoundStarted)), "Scheduled task round started");
         private static readonly Action<ILogger, Exception?> s_sendingBlockedPlayersFailed =
             LoggerMessage.Define(LogLevel.Error, new EventId(1101, nameof(SendingBlockedPlayersFailed)), "Sending the blocked players failed");
         private static readonly Action<ILogger, Exception?> s_unblockingPlayersFailed =
@@ -207,7 +221,7 @@ namespace TheGateKeeper.Server.Logging
         private static readonly Action<ILogger, Exception?> s_sendingConfigurationFailed =
             LoggerMessage.Define(LogLevel.Error, new EventId(1104, nameof(SendingConfigurationFailed)), "Sending the app configuration to the frontend failed");
         private static readonly Action<ILogger, Exception?> s_scheduledRoundFinished =
-            LoggerMessage.Define(LogLevel.Information, new EventId(1105, nameof(ScheduledRoundFinished)), "Scheduled task round finished");
+            LoggerMessage.Define(LogLevel.Debug, new EventId(1105, nameof(ScheduledRoundFinished)), "Scheduled task round finished");
         private static readonly Action<ILogger, Exception?> s_scheduledRoundFailed =
             LoggerMessage.Define(LogLevel.Error, new EventId(1106, nameof(ScheduledRoundFailed)), "Scheduled task round failed");
 
@@ -224,21 +238,34 @@ namespace TheGateKeeper.Server.Logging
             LoggerMessage.Define<string, int>(LogLevel.Warning, new EventId(1200, nameof(KeycloakRequestRejected)), "Keycloak {Operation} failed with status {StatusCode}");
         private static readonly Action<ILogger, Exception?> s_keycloakUsersUnavailable =
             LoggerMessage.Define(LogLevel.Error, new EventId(1201, nameof(KeycloakUsersUnavailable)), "Could not read users from Keycloak");
-        private static readonly Action<ILogger, string, Exception?> s_voteTargetUnavailable =
-            LoggerMessage.Define<string>(LogLevel.Error, new EventId(1202, nameof(VoteTargetUnavailable)), "Could not read the vote target {UserName} from Keycloak");
+        private static readonly Action<ILogger, Exception?> s_voteTargetUnavailable =
+            LoggerMessage.Define(LogLevel.Error, new EventId(1202, nameof(VoteTargetUnavailable)), "Could not read the vote target from Keycloak");
 
         public static void KeycloakRequestRejected(this ILogger logger, string operation, int statusCode) => s_keycloakRequestRejected(logger, operation, statusCode, null);
         public static void KeycloakUsersUnavailable(this ILogger logger, Exception ex) => s_keycloakUsersUnavailable(logger, ex);
-        public static void VoteTargetUnavailable(this ILogger logger, string userName, Exception ex) => s_voteTargetUnavailable(logger, userName, ex);
+        public static void VoteTargetUnavailable(this ILogger logger, Exception ex) => s_voteTargetUnavailable(logger, ex);
+
+        private static readonly Action<ILogger, string, Exception?> s_keycloakRolesUnavailable =
+            LoggerMessage.Define<string>(LogLevel.Error, new EventId(1205, nameof(KeycloakRolesUnavailable)), "Could not read the roles of user {UserId} from Keycloak");
+
+        public static void KeycloakRolesUnavailable(this ILogger logger, string userId, Exception ex) => s_keycloakRolesUnavailable(logger, userId, ex);
+
+        private static readonly Action<ILogger, Exception?> s_signingKeysUnavailable =
+            LoggerMessage.Define(LogLevel.Error, new EventId(1203, nameof(SigningKeysUnavailable)), "The signing keys cannot be read from Keycloak, every login is refused");
+        private static readonly Action<ILogger, Exception?> s_loginsWorkAgain =
+            LoggerMessage.Define(LogLevel.Information, new EventId(1204, nameof(LoginsWorkAgain)), "The signing keys were read from Keycloak, logins work again");
+
+        public static void SigningKeysUnavailable(this ILogger logger, Exception ex) => s_signingKeysUnavailable(logger, ex);
+        public static void LoginsWorkAgain(this ILogger logger) => s_loginsWorkAgain(logger, null);
 
         // Voting 1300-1399
-        private static readonly Action<ILogger, string, Exception?> s_playerVoteFailed =
-            LoggerMessage.Define<string>(LogLevel.Error, new EventId(1300, nameof(PlayerVoteFailed)), "Voting for player {UserName} failed");
+        private static readonly Action<ILogger, Exception?> s_playerVoteFailed =
+            LoggerMessage.Define(LogLevel.Error, new EventId(1300, nameof(PlayerVoteFailed)), "Voting for a player failed");
 
         private static readonly Action<ILogger, Exception?> s_voteStandingsFailed =
             LoggerMessage.Define(LogLevel.Error, new EventId(1301, nameof(VoteStandingsFailed)), "Reading the vote standings failed");
 
-        public static void PlayerVoteFailed(this ILogger logger, string userName, Exception ex) => s_playerVoteFailed(logger, userName, ex);
+        public static void PlayerVoteFailed(this ILogger logger, Exception ex) => s_playerVoteFailed(logger, ex);
         public static void VoteStandingsFailed(this ILogger logger, Exception ex) => s_voteStandingsFailed(logger, ex);
 
         // Web push 1400-1499
@@ -248,12 +275,59 @@ namespace TheGateKeeper.Server.Logging
             LoggerMessage.Define<string>(LogLevel.Information, new EventId(1401, nameof(PushSubscriptionExpired)), "Push subscription of user {UserId} expired, removing it");
         private static readonly Action<ILogger, string, Exception?> s_pushSubscriptionRemovalFailed =
             LoggerMessage.Define<string>(LogLevel.Warning, new EventId(1402, nameof(PushSubscriptionRemovalFailed)), "Could not remove the expired push subscription of user {UserId}");
+        // Warnings, because one broken device is enough, and an Error sends an e-mail.
         private static readonly Action<ILogger, string, Exception?> s_pushFailed =
-            LoggerMessage.Define<string>(LogLevel.Error, new EventId(1403, nameof(PushFailed)), "Sending a push notification to user {UserId} failed");
+            LoggerMessage.Define<string>(LogLevel.Warning, new EventId(1403, nameof(PushFailed)), "Sending a push notification to user {UserId} failed");
 
+        private static readonly Action<ILogger, string, int, Exception?> s_pushRejected =
+            LoggerMessage.Define<string, int>(LogLevel.Warning, new EventId(1404, nameof(PushRejected)), "The push service refused a notification to user {UserId} with status {StatusCode}");
+
+        public static void PushRejected(this ILogger logger, string userId, int statusCode) => s_pushRejected(logger, userId, statusCode, null);
         public static void PushRecipientsUnavailable(this ILogger logger, Exception ex) => s_pushRecipientsUnavailable(logger, ex);
         public static void PushSubscriptionExpired(this ILogger logger, string userId) => s_pushSubscriptionExpired(logger, userId, null);
         public static void PushSubscriptionRemovalFailed(this ILogger logger, string userId, Exception ex) => s_pushSubscriptionRemovalFailed(logger, userId, ex);
         public static void PushFailed(this ILogger logger, string userId, Exception ex) => s_pushFailed(logger, userId, ex);
+
+        // Groups 1900-1999: ids only, never names
+        private static readonly Action<ILogger, string, string, Exception?> s_groupRequestFailed =
+            LoggerMessage.Define<string, string>(LogLevel.Error, new EventId(1900, nameof(GroupRequestFailed)), "A group request of user {UserId} for group {GroupId} failed");
+
+        private static readonly Action<ILogger, Exception?> s_tokenWithoutUserId =
+            LoggerMessage.Define(LogLevel.Warning, new EventId(1901, nameof(TokenWithoutUserId)), "Refused a valid token without the claim sub. Check the client scope basic in Keycloak");
+
+        public static void TokenWithoutUserId(this ILogger logger) => s_tokenWithoutUserId(logger, null);
+        public static void GroupRequestFailed(this ILogger logger, string userId, string groupId, Exception ex) => s_groupRequestFailed(logger, userId, groupId, ex);
+
+        private static readonly Action<ILogger, string, Exception?> s_groupDeletionFinished =
+            LoggerMessage.Define<string>(LogLevel.Warning, new EventId(1902, nameof(GroupDeletionFinished)), "Finished the deletion of group {GroupId}, which had broken off");
+        private static readonly Action<ILogger, string, Exception?> s_entriesOfDeletedGroupReleased =
+            LoggerMessage.Define<string>(LogLevel.Warning, new EventId(1903, nameof(EntriesOfDeletedGroupReleased)), "Entries still named the deleted group {GroupId}, they are personal now");
+        private static readonly Action<ILogger, Exception?> s_finishingGroupDeletionsFailed =
+            LoggerMessage.Define(LogLevel.Error, new EventId(1904, nameof(FinishingGroupDeletionsFailed)), "Could not finish group deletions that broke off");
+
+        public static void GroupDeletionFinished(this ILogger logger, string groupId) => s_groupDeletionFinished(logger, groupId, null);
+        public static void EntriesOfDeletedGroupReleased(this ILogger logger, string groupId) => s_entriesOfDeletedGroupReleased(logger, groupId, null);
+        public static void FinishingGroupDeletionsFailed(this ILogger logger, Exception ex) => s_finishingGroupDeletionsFailed(logger, ex);
+
+        // Recipes 2000-2099: ids only, never titles or other content
+        private static readonly Action<ILogger, string, string, Exception?> s_recipeRequestFailed =
+            LoggerMessage.Define<string, string>(LogLevel.Error, new EventId(2000, nameof(RecipeRequestFailed)), "A recipe request of user {UserId} for recipe {RecipeId} failed");
+
+        public static void RecipeRequestFailed(this ILogger logger, string userId, string recipeId, Exception ex) => s_recipeRequestFailed(logger, userId, recipeId, ex);
+
+        // Places 2100-2199: ids only, never names or other content
+        private static readonly Action<ILogger, string, string, Exception?> s_placeRequestFailed =
+            LoggerMessage.Define<string, string>(LogLevel.Error, new EventId(2100, nameof(PlaceRequestFailed)), "A place request of user {UserId} for place {PlaceId} failed");
+
+        public static void PlaceRequestFailed(this ILogger logger, string userId, string placeId, Exception ex) => s_placeRequestFailed(logger, userId, placeId, ex);
+
+        // Feedback 2200-2299: ids only, never titles or other content
+        private static readonly Action<ILogger, string, string, Exception?> s_feedbackRequestFailed =
+            LoggerMessage.Define<string, string>(LogLevel.Error, new EventId(2200, nameof(FeedbackRequestFailed)), "A feedback request of user {UserId} for report {FeedbackId} failed");
+        private static readonly Action<ILogger, Exception?> s_feedbackNotificationFailed =
+            LoggerMessage.Define(LogLevel.Error, new EventId(2201, nameof(FeedbackNotificationFailed)), "Could not send the push message about a report");
+
+        public static void FeedbackRequestFailed(this ILogger logger, string userId, string feedbackId, Exception ex) => s_feedbackRequestFailed(logger, userId, feedbackId, ex);
+        public static void FeedbackNotificationFailed(this ILogger logger, Exception ex) => s_feedbackNotificationFailed(logger, ex);
     }
 }

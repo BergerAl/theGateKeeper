@@ -12,7 +12,7 @@
             "stopAtEntry": false,
             "env": {
                 "ASPNETCORE_ENVIRONMENT": "Development",
-                "ASPNETCORE_URLS": "http://localhost:8891",
+                "ASPNETCORE_URLS": "http://localhost:8893",
                 "DOTNET_WATCH_SUPPRESS_LAUNCH_BROWSER": "true",
                 "DOTNET_WATCH_SUPPRESS_BROWSER": "true"
             },

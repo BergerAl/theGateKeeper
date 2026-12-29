@@ -1,5 +1,5 @@
 import { NavigationTab } from '@/store/features/userSlice';
-import type { Ability } from './abilities';
+import { type Abilities, type Ability, hasAbility } from './abilities';
 
 /**
  * One entry per page. `tab` ties a page to the tabs the admin can switch on and off;
@@ -12,11 +12,17 @@ export interface AppRoute {
     requires?: Ability;
 }
 
+/** In the menu it opens the form, which leads on to the page. */
+export const feedbackPath = '/feedback/';
+
 export const appRoutes: AppRoute[] = [
     { path: '/', label: 'Standings', tab: NavigationTab.LeagueStandings },
     { path: '/results/', label: 'Results', tab: NavigationTab.Results },
     { path: '/users/', label: 'Users', tab: NavigationTab.KeycloakUsers, requires: 'member' },
     { path: '/votes/', label: 'Voting results', tab: NavigationTab.UserVotings, requires: 'member' },
+    { path: '/recipes/', label: 'Recipes', requires: 'collections' },
+    { path: '/places/', label: 'Places', requires: 'collections' },
+    { path: feedbackPath, label: 'Feedback', requires: 'member' },
     { path: '/admin/', label: 'Admin', requires: 'admin' },
 ];
 
@@ -38,11 +44,24 @@ export function fallbackRoute(enabledTabs: string[] | undefined, canOpen: (route
     return enabled.find(canOpen) ?? enabled[0];
 }
 
-export function normalizePath(path: string): string {
-    return path.endsWith('/') ? path : `${path}/`;
+/** Tabs for members stay in the menu when logged out (they ask for a login); other restricted pages need the ability. */
+export function isInMenu(route: AppRoute, enabledTabs: string[] | undefined, abilities: Abilities): boolean {
+    return isTabEnabled(route.tab, enabledTabs)
+        && (!route.requires || (route.requires === 'member' && !!route.tab) || hasAbility(abilities, route.requires));
 }
 
-/** Only same-site paths, so a login return address can never send the user to another site. */
-export function isSafeReturnPath(path: unknown): path is string {
-    return typeof path === 'string' && path.startsWith('/') && !path.startsWith('//') && !path.startsWith('/\\');
+/** The admin, recipes, places and feedback pages: the tabs and the result view, which the admin sets for everyone, skip them. */
+export function isIndependentPage(pathname: string): boolean {
+    return appRoutes.some(route => !route.tab && normalizePath(pathname).startsWith(route.path));
+}
+
+export const isFeedbackPage = (pathname: string) => normalizePath(pathname) === feedbackPath;
+
+/** Recipes and places, which show nothing of the GateKeeper itself. */
+export function isCollectionsPage(pathname: string): boolean {
+    return appRoutes.some(route => route.requires === 'collections' && normalizePath(pathname).startsWith(route.path));
+}
+
+export function normalizePath(path: string): string {
+    return path.endsWith('/') ? path : `${path}/`;
 }

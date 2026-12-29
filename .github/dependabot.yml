@@ -21,7 +21,7 @@ updates:
         patterns: ["@mui/*", "@emotion/*"]
 
   - package-ecosystem: docker
-    directory: /TheGatekeeper.Server
+    directories: [/TheGatekeeper.Server, /thegatekeeperfrontend]
     schedule:
       interval: weekly
 

@@ -37,14 +37,16 @@ export const fetchAllUsers = createAsyncThunk(
 
 export const healthCheck = createAsyncThunk(
     'theGateKeeper/healthChecker',
-    async () => {
-        const response = await fetch(`${domainUrlPrefix()}/api/health`);
-        if (!response.ok) {
-            throw new Error(`There was an error connecting to Riot Api. Please check if your API key is valid and if the api is reachable`);
+    async (_: void, { signal }) => {
+        const response = await fetch(`${domainUrlPrefix()}/api/health`, { signal }).catch(() => undefined);
+        const status = await response?.text().catch(() => undefined);
+        if (response?.ok) {
+            return status;
         }
-
-        const data = await response.text();
-        return data;
+        // The backend answers "Unhealthy" for Riot and MongoDB alike. Any other failure comes from the proxy or the network.
+        throw new Error(status === 'Unhealthy'
+            ? 'There was an error connecting to Riot or the database. Please check that the Riot API key is valid and that both are reachable'
+            : 'The GateKeeper server is not reachable. Please try again later');
     }
 );
 

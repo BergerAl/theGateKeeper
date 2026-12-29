@@ -9,7 +9,9 @@ import CircularProgress from '@mui/material/CircularProgress';
 import Typography from '@mui/material/Typography';
 import { useAppSelector } from '@/store/hooks';
 import { Ability, hasAbility, useAbilities } from '../common/abilities';
+import { loginReturnState } from '../common/loginReturn';
 import { fallbackRoute, isTabEnabled, normalizePath } from '../common/routes';
+import { useLoadMyGroups } from '../common/useMyGroups';
 import { NavigationTab } from '@/store/features/userSlice';
 
 interface PageGuardProps {
@@ -17,15 +19,18 @@ interface PageGuardProps {
     requires?: Ability;
     /** The tab the admin can switch off; a switched-off page redirects to the first enabled one. */
     tab?: NavigationTab;
+    /** Shown above the login button. */
+    loginPrompt?: string;
     children: React.ReactNode;
 }
 
 /**
  * Shows a page only to users who may see it. This only hides UI: the backend enforces the same rules.
  */
-export const PageGuard: React.FC<PageGuardProps> = ({ requires, tab, children }) => {
+export const PageGuard: React.FC<PageGuardProps> = ({ requires, tab, loginPrompt = 'Please login to join the game', children }) => {
     const abilities = useAbilities();
     const auth = useAuth();
+    const loadMyGroups = useLoadMyGroups();
     const router = useRouter();
     const pathname = usePathname();
     const enabledTabs = useAppSelector(state => state.viewStateSlice.appConfiguration.enabledTabs);
@@ -69,10 +74,27 @@ export const PageGuard: React.FC<PageGuardProps> = ({ requires, tab, children })
     if (requires && !abilities.isAuthenticated) {
         return (
             <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, mt: 4 }}>
-                <Typography color="primary">Please login to join the game</Typography>
-                <Button variant="contained" onClick={() => auth.signinRedirect({ state: { returnTo: pathname } })}>
+                <Typography color="primary">{loginPrompt}</Typography>
+                <Button variant="contained" onClick={() => auth.signinRedirect({ state: loginReturnState() })}>
                     Login
                 </Button>
+            </Box>
+        );
+    }
+
+    if (requires === 'collections' && abilities.collectionsState === 'loading') {
+        return (
+            <Box sx={{ display: 'flex', justifyContent: 'center', mt: 4 }}>
+                <CircularProgress />
+            </Box>
+        );
+    }
+
+    if (requires === 'collections' && abilities.collectionsState === 'failed') {
+        return (
+            <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, mt: 4, px: 2 }}>
+                <Typography color="error">Your groups could not be loaded. Please try again.</Typography>
+                <Button variant="contained" onClick={loadMyGroups}>Try again</Button>
             </Box>
         );
     }

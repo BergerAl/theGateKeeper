@@ -111,7 +111,7 @@ namespace TheGateKeeper.Server.Endpoints
             }
             catch (Exception ex) when (IsKeycloakFailure(ex, cancellationToken))
             {
-                CreateLogger(loggerFactory).VoteTargetUnavailable(username, ex);
+                CreateLogger(loggerFactory).VoteTargetUnavailable(ex);
                 return Results.Problem("Could not validate the vote.", statusCode: StatusCodes.Status502BadGateway);
             }
 

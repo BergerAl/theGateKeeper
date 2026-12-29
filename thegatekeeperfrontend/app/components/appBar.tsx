@@ -18,25 +18,32 @@ import Snackbar from '@mui/material/Snackbar';
 import Alert from '@mui/material/Alert';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useAppSelector } from '@/store/hooks';
+import { useAppDispatch, useAppSelector } from '@/store/hooks';
+import { openFeedbackForm } from '@/store/features/feedbackSlice';
+import { setSnackBarState, SnackBarStatus } from '@/store/features/baseComponentsSlice';
 import { domainUrlPrefix } from '@/store/backEndCalls';
 import { useAbilities } from '../common/abilities';
-import { appRoutes, isTabEnabled, normalizePath } from '../common/routes';
+import { loginReturnState } from '../common/loginReturn';
+import { appRoutes, feedbackPath, isInMenu, normalizePath } from '../common/routes';
 import { Tooltip } from '@mui/material';
 import ClickAwayListener from '@mui/material/ClickAwayListener';
 import { translateUsersOnline } from '../common/common';
 import { useAuth } from 'react-oidc-context';
 import { usePushNotifications } from '../common/usePushNotifications';
 
+/** The title gives way completely before the username is cut. A smaller number already cuts a few hundredths of a pixel. */
+const TITLE_SHRINK = 1e6;
+
 function ResponsiveAppBar() {
     const pathname = usePathname();
-    const { isAdmin, username } = useAbilities();
+    const abilities = useAbilities();
+    const { username, canUseCollections } = abilities;
     const [anchorElNav, setAnchorElNav] = React.useState<null | HTMLElement>(null);
     const usersOnline = useAppSelector(state => state.viewStateSlice.appInfo.usersOnline)
     const [anchorEl, setAnchorEl] = React.useState<null | HTMLElement>(null);
     const auth = useAuth();
     const accessToken = auth.user?.access_token;
-    const { isSubscribed, isLoading: pushLoading, error: pushError, subscribe, unsubscribe } = usePushNotifications(accessToken);
+    const { isSubscribed, isLoading: pushLoading, error: pushError, subscribe, unsubscribe } = usePushNotifications(accessToken, auth.isAuthenticated ? auth.user?.profile.sub : undefined);
     const [pushErrorOpen, setPushErrorOpen] = React.useState(false);
     const [installPrompt, setInstallPrompt] = React.useState<Event & { prompt: () => Promise<void> } | null>(null);
 
@@ -79,10 +86,14 @@ function ResponsiveAppBar() {
 
     const enabledTabs = useAppSelector(state => state.viewStateSlice.appConfiguration.enabledTabs);
 
-    // Member pages stay visible when logged out (they ask for a login); the admin page only shows for admins.
-    const navigationOptions = appRoutes.filter(route =>
-        isTabEnabled(route.tab, enabledTabs) && (route.requires !== 'admin' || isAdmin));
+    const navigationOptions = appRoutes.filter(route => isInMenu(route, enabledTabs, abilities));
     const isActive = (path: string) => normalizePath(pathname) === path;
+    const dispatch = useAppDispatch();
+    const feedbackBlockedBy = useAppSelector(state => state.feedbackSlice.blockedBy);
+    const openFeedback = () => {
+        handleCloseNavMenu();
+        dispatch(feedbackBlockedBy ? setSnackBarState({ text: feedbackBlockedBy, status: SnackBarStatus.Warning }) : openFeedbackForm(pathname));
+    };
     return (
         <>
         <AppBar position="static">
@@ -96,7 +107,9 @@ function ResponsiveAppBar() {
                         href="/"
                         sx={{
                             mr: 2,
-                            display: { xs: 'none', md: 'flex' },
+                            flexShrink: TITLE_SHRINK,
+                            // With recipes and places in the menu, the title only fits on wide screens.
+                            display: { xs: 'none', md: canUseCollections ? 'none' : 'flex', lg: 'flex' },
                             fontFamily: 'monospace',
                             fontWeight: 700,
                             letterSpacing: '.3rem',
@@ -134,7 +147,11 @@ function ResponsiveAppBar() {
                             onClose={handleCloseNavMenu}
                             sx={{ display: { xs: 'block', md: 'none' } }}
                         >
-                            {navigationOptions.map((route) => (
+                            {navigationOptions.map((route) => route.path === feedbackPath ? (
+                                <MenuItem key={route.path} aria-haspopup="dialog" selected={isActive(route.path)} onClick={openFeedback}>
+                                    <Typography sx={{ textAlign: 'center' }}>{route.label}</Typography>
+                                </MenuItem>
+                            ) : (
                                 <MenuItem
                                     key={route.path}
                                     component={Link}
@@ -178,6 +195,7 @@ function ResponsiveAppBar() {
                             mr: 2,
                             display: { xs: 'flex', md: 'none' },
                             flexGrow: 1,
+                            flexShrink: TITLE_SHRINK,
                             fontFamily: 'monospace',
                             fontWeight: 700,
                             letterSpacing: '.3rem',
@@ -188,22 +206,21 @@ function ResponsiveAppBar() {
                         THE GATEKEEPER
                     </Typography>
                     <Box sx={{ flexGrow: 1, display: { xs: 'none', md: 'flex' } }}>
-                        {navigationOptions.map((route) => (
-                            <Button
-                                key={route.path}
-                                component={Link}
-                                href={route.path}
-                                sx={{
-                                    my: 2,
-                                    color: 'white',
-                                    display: 'block',
-                                    borderBottom: isActive(route.path) ? '2px solid white' : '2px solid transparent',
-                                    borderRadius: 0,
-                                }}
-                            >
-                                {route.label}
-                            </Button>
-                        ))}
+                        {navigationOptions.map((route) => {
+                            const style = {
+                                my: 2,
+                                color: 'white',
+                                display: 'block',
+                                borderBottom: isActive(route.path) ? '2px solid white' : '2px solid transparent',
+                                borderRadius: 0,
+                                whiteSpace: 'nowrap',
+                                // All entries of an admin only fit side by side when they are close together.
+                                ...(canUseCollections && { minWidth: 0, px: { md: 0.5, lg: 1 } }),
+                            };
+                            return route.path === feedbackPath
+                                ? <Button key={route.path} aria-haspopup="dialog" onClick={openFeedback} sx={style}>{route.label}</Button>
+                                : <Button key={route.path} component={Link} href={route.path} sx={style}>{route.label}</Button>;
+                        })}
                     </Box>
                     {/* Notification Bell — visible only when logged in */}
                     {auth.isAuthenticated && (
@@ -226,7 +243,7 @@ function ResponsiveAppBar() {
                         </Tooltip>
                     )}
                     {/* User Button */}
-                    <Box sx={{ flexGrow: 0 }}>
+                    <Box sx={{ flexGrow: 0, minWidth: 0 }}>
                         {auth.isLoading ? (
                             <CircularProgress size={28} color="inherit" sx={{ mx: 1 }} />
                         ) : (
@@ -238,9 +255,10 @@ function ResponsiveAppBar() {
                                     aria-haspopup="true"
                                     onClick={handleMenu}
                                     color="inherit"
+                                    sx={{ maxWidth: '100%' }}
                                 >
                                     <AccountCircle />
-                                    <Typography>{username}</Typography>
+                                    <Typography title={username} noWrap>{username}</Typography>
                                 </IconButton>
                                 <Menu
                                     id="menu-appbar"
@@ -271,7 +289,7 @@ function ResponsiveAppBar() {
                                             <MenuItem onClick={() => auth.signoutRedirect({ post_logout_redirect_uri: window.location.origin })}>Logout</MenuItem>
                                         </span>
                                     ) : (
-                                        <MenuItem onClick={() => auth.signinRedirect({ state: { returnTo: pathname } })}>Login</MenuItem>
+                                        <MenuItem onClick={() => auth.signinRedirect({ state: loginReturnState() })}>Login</MenuItem>
                                     )}
                                 </Menu>
                             </div>

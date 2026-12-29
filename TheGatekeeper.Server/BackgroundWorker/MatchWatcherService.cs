@@ -80,6 +80,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
                     }
 
                     _logger.MatchWatcherRoundFinished();
+                    _logger.EarlierProblemGone();
                     
                 }
                 catch (OperationCanceledException)

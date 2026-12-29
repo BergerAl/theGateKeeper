@@ -12,8 +12,14 @@ using TheGateKeeper.Server.BackgroundWorker;
 using TheGateKeeper.Server.Configuration;
 using TheGateKeeper.Server.ConnectionManager;
 using TheGateKeeper.Server.Endpoints;
+using TheGateKeeper.Server.Entries;
+using TheGateKeeper.Server.Feedback;
+using TheGateKeeper.Server.Groups;
 using TheGateKeeper.Server.InfrastructureService;
 using TheGateKeeper.Server.Keycloak;
+using TheGateKeeper.Server.Logging;
+using TheGateKeeper.Server.Places;
+using TheGateKeeper.Server.Recipes;
 using TheGateKeeper.Server.RiotsApiService;
 using TheGateKeeper.Server.UserVotes;
 using TheGateKeeper.Server.VotingService;
@@ -34,12 +40,11 @@ builder.Configuration.AddJsonFile($"appsettings.{builder.Environment.Environment
 // Makes the secrets bindable through IOptions (for example KeycloakAdmin:ClientSecret, Vapid:PrivateKey).
 builder.Configuration.AddSecretFiles();
 
-var logger = new LoggerConfiguration()
-    .ReadFrom.Configuration(builder.Configuration)
-    .CreateLogger();
+var logger = LogSetup.CreateLogger(builder.Configuration, builder.Environment.EnvironmentName, sinks => sinks.Console());
 
 // Add services to the container.
-builder.Services.AddSerilog(logger);
+// Disposed with the app, which sends the last lines to Grafana Cloud.
+builder.Services.AddSerilog(logger, dispose: true);
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddMemoryCache();
 builder.Services.AddSingleton<IRiotApi, RiotApi>();
@@ -47,6 +52,16 @@ builder.Services.AddSingleton<IVotingService, VotingService>();
 builder.Services.AddSingleton<IAppControl, AppControl>();
 builder.Services.AddSingleton<IConnectionManager, ConnectionManager>();
 builder.Services.AddSingleton<IUserVoteRepository, UserVoteRepository>();
+builder.Services.AddSingleton<IGroupRepository, GroupRepository>();
+builder.Services.AddSingleton<IGroupMembership, GroupMembership>();
+builder.Services.AddSingleton<IRecipeRepository, RecipeRepository>();
+builder.Services.AddSingleton<IPlaceRepository, PlaceRepository>();
+builder.Services.AddSingleton<IFeedbackRepository, FeedbackRepository>();
+builder.Services.AddSingleton<IFeedbackNotifier, FeedbackNotifier>();
+// Needed for every type of entry, or deleting a group hides its entries from everyone. A test checks this.
+builder.Services.AddSingleton<IGroupEntries>(sp => new GroupEntries<RecipeDaoV1>(sp.GetRequiredService<IMongoClient>(), RecipeDaoV1.CollectionName));
+builder.Services.AddSingleton<IGroupEntries>(sp => new GroupEntries<PlaceDaoV1>(sp.GetRequiredService<IMongoClient>(), PlaceDaoV1.CollectionName));
+builder.Services.AddSingleton<GroupDeletion>();
 builder.Services.AddSingleton<DtoMapper>();
 builder.Services.AddHttpClient();
 builder.Services.AddTransient<RiotApiKeyHandler>();
@@ -93,9 +108,7 @@ if (builder.Environment.IsDevelopment())
 }
 builder.Services.AddSingleton<IMongoClient>(sp =>
 {
-    var mongo = sp.GetRequiredService<IOptions<MongoDbConfig>>().Value;
-    var connectionUri = $"mongodb+srv://{mongo.User}:{mongo.Password}@{mongo.ConnectionString}";
-    var settings = MongoClientSettings.FromConnectionString(connectionUri);
+    var settings = sp.GetRequiredService<IOptions<MongoDbConfig>>().Value.CreateClientSettings();
     // Set the ServerApi field of the settings object to set the version of the Stable API on the client
     settings.ServerApi = new ServerApi(ServerApiVersion.V1);
     // Create a new client and connect to the server
@@ -120,6 +133,7 @@ builder.Services.AddHostedService<MatchWatcherService>();
 builder.Services.AddSignalR();
 
 builder.Services.AddGateKeeperAuthentication();
+builder.Services.AddUserRateLimit();
 
 // Configure JSON options for minimal APIs
 builder.Services.ConfigureHttpJsonOptions(options =>
@@ -130,21 +144,21 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 builder.Services.AddOpenApi();
 
 var app = builder.Build();
-app.UseDefaultFiles();
-app.UseStaticFiles();
+// Every endpoint is mapped here, so that the public list applies to it.
+var endpoints = app.MapWithPublicList();
 if (app.Environment.IsDevelopment())
 {
-    app.MapOpenApi();
+    endpoints.MapOpenApi();
     app.UseSwaggerUI(options => options.SwaggerEndpoint("/openapi/v1.json", "TheGateKeeper API"));
     app.UseCors(DevFrontendCorsPolicy);
 }
 
-app.MapHealthChecks("/api/health", new HealthCheckOptions
+endpoints.MapHealthChecks("/api/health", new HealthCheckOptions
 {
     Predicate = _ => true,
 });
 // Liveness only: answers as long as the process runs, without calling MongoDB or Riot.
-app.MapHealthChecks("/api/health/live", new HealthCheckOptions
+endpoints.MapHealthChecks("/api/health/live", new HealthCheckOptions
 {
     Predicate = _ => false,
 });
@@ -152,13 +166,19 @@ app.UseHttpsRedirection();
 app.UseRouting();
 app.UseAuthentication();
 app.UseAuthorization();
-app.MapHub<EventHub>("/backendUpdate");
+// After the login check, because the limit counts per user.
+app.UseRateLimiter();
+endpoints.MapHub<EventHub>("/backendUpdate");
 
-app.MapRiotApiEndpoints();
-app.MapAppConfigurationEndpoints();
-app.MapNotificationEndpoints();
-app.MapKeycloakEndpoints();
-app.MapWheelEndpoints();
+endpoints.MapRiotApiEndpoints();
+endpoints.MapAppConfigurationEndpoints();
+endpoints.MapNotificationEndpoints();
+endpoints.MapKeycloakEndpoints();
+endpoints.MapWheelEndpoints();
+endpoints.MapGroupEndpoints();
+endpoints.MapRecipeEndpoints();
+endpoints.MapPlaceEndpoints();
+endpoints.MapFeedbackEndpoints();
 
 app.Run();
 

@@ -19,6 +19,8 @@ export enum SnackBarStatus {
 export interface SnackBarState {
     text: string,
     status?: SnackBarStatus
+    /** Set for the message of the health check, which does not belong on recipes and places. */
+    fromHealthCheck?: boolean
 }
 
 export interface ViewState {
@@ -42,6 +44,15 @@ export interface ViewState {
 /** A configuration from the backend, with legacy tab names renamed. */
 function withNormalizedTabs(config: AppConfigurationDtoV1): AppConfigurationDtoV1 {
     return { ...config, enabledTabs: normalizeEnabledTabs(config.enabledTabs) };
+}
+
+/** Compares by content. The end time is compared as a time, because browser and backend write the same moment differently. */
+function isSameConfiguration(a: AppConfigurationDtoV1, b: AppConfigurationDtoV1): boolean {
+    const comparable = (config: AppConfigurationDtoV1) => JSON.stringify(Object.entries({
+        ...config,
+        votingEndsAt: config.votingEndsAt ? Date.parse(config.votingEndsAt) : null,
+    }).sort(([x], [y]) => x.localeCompare(y)));
+    return comparable(a) === comparable(b);
 }
 
 export const initialState: ViewState = {
@@ -68,6 +79,9 @@ export const viewStateSlice = createSlice({
     reducers: {
         setSnackBarState: (state, action: PayloadAction<SnackBarState>) => {
             state.snackBarState = action.payload;
+        },
+        dismissHealthMessage: (state) => {
+            if (state.snackBarState.fromHealthCheck) state.snackBarState = { text: '' };
         },
         updateUsersIfBlocked: (state, action: PayloadAction<FrontEndInfoDtoV1[]>) => {
             action.payload.forEach(element => {
@@ -110,7 +124,8 @@ export const viewStateSlice = createSlice({
             state.snackBarState = { text: action.error.message!, status: SnackBarStatus.Error };
         });
         builder.addCase(healthCheck.rejected, (state, action) => {
-            state.snackBarState = { text: action.error.message!, status: SnackBarStatus.Error };
+            if (action.meta.aborted) return;
+            state.snackBarState = { text: action.error.message!, status: SnackBarStatus.Error, fromHealthCheck: true };
         });
         builder.addCase(voteForUser.fulfilled, (state, action) => {
             var playerIndex = state.frontEndInfo.findIndex(x => x.name == action.meta.arg)
@@ -123,10 +138,16 @@ export const viewStateSlice = createSlice({
             state.snackBarState = { text: `Voting failed for ${action.meta.arg}`, status: SnackBarStatus.Error };
         });
         builder.addCase(fetchConfiguration.fulfilled, (state, action) => {
-            state.appConfiguration = withNormalizedTabs(action.payload);
+            // Runs again after every reconnect. A new object makes the admin page drop unsaved edits.
+            const config = withNormalizedTabs(action.payload);
+            if (!isSameConfiguration(state.appConfiguration, config)) {
+                state.appConfiguration = config;
+            }
             state.appConfigurationLoaded = true;
         });
         builder.addCase(fetchConfiguration.rejected, (state, action) => {
+            // A failed reload keeps the configuration that is already there.
+            if (state.appConfigurationLoaded) return;
             // Keep every page reachable when the configuration cannot be read: an empty list would hide all of them,
             // the public standings included. Each page still checks its own abilities.
             state.appConfiguration = { displayedView: DisplayedView.DefaultPage, votingDisabled: true, votingEndsAt: '', enabledTabs: [...allNavigationTabs], voteBlockCooldownSeconds: 0.5 };
@@ -157,7 +178,8 @@ export const {
     closeChartView,
     setUserNameSelection,
     setWheelTarget,
-    clearWheelTarget
+    clearWheelTarget,
+    dismissHealthMessage
 } = viewStateSlice.actions;
 
 export default viewStateSlice.reducer;

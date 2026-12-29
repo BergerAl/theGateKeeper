@@ -95,6 +95,7 @@ namespace TheGateKeeper.Server.BackgroundWorker
                         }
                     }
                     _logger.ScheduledRoundFinished();
+                    _logger.EarlierProblemGone();
                     
                 }
                 catch (OperationCanceledException)

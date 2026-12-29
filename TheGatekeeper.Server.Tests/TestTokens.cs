@@ -31,7 +31,8 @@ internal static class TestTokens
         SymmetricSecurityKey? key = null,
         string issuer = Issuer,
         string audience = Audience,
-        DateTime? expires = null)
+        DateTime? expires = null,
+        bool withSubject = true)
     {
         var claims = new Dictionary<string, object>
         {
@@ -39,6 +40,10 @@ internal static class TestTokens
             ["preferred_username"] = username,
             ["realm_access"] = new Dictionary<string, object> { ["roles"] = realmRoles },
         };
+        if (!withSubject)
+        {
+            claims.Remove("sub");
+        }
         if (realmManagementRoles is not null)
         {
             claims["resource_access"] = new Dictionary<string, object>
